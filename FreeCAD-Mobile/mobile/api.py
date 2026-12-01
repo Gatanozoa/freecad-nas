@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -227,9 +228,13 @@ def create_app(store=None):
                         if 'values' in data:
                             confirmed, descriptions, parameters = card_confirmation(job['plan'] or {}, data['values'])
                             if job['status']=='needs_input' or not matches_card_values(confirmed, parameters):
-                                prompt = job['prompt']+'\n本次补充或修改：\n按卡片确认的尺寸重建：\n'+'\n'.join(descriptions)
+                                legacy_prompt = job['prompt']+'\n本次补充或修改：\n按卡片确认的尺寸重建：\n'+'\n'.join(descriptions)
+                                prompt = re.sub(r'^(?:\s*原需求\s*[：:]\s*)+', '原需求：', legacy_prompt)
                                 request_id = 'dimensions-'+job['id']
                                 job_id = store.submitted_job(request_id, prompt, job['provider'], [], job['id'], False)
+                                # A retry can refer to a job accepted before leading prefixes were normalized.
+                                if not job_id and prompt != legacy_prompt:
+                                    job_id = store.submitted_job(request_id, legacy_prompt, job['provider'], [], job['id'], False)
                                 if not job_id:
                                     job_id = store.submit(prompt, job['provider'], [], job['id'],
                                                           request_id=request_id, confirmed_values=confirmed,

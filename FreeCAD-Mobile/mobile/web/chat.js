@@ -247,7 +247,10 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
     const text=$('#prompt').value.trim(),provider=$('#provider').value;
     if(!demo&&!text)return toast('请描述结构、尺寸或修改要求');
     if(!demo&&!provider)return toast('请到设置中添加模型，然后在下拉框中选择');
-    const prompt=demo?'创建长60mm、宽30mm、厚5mm的矩形板，中心直径6mm贯穿孔':(latest?'原需求：'+latest.prompt+'\n本次补充或修改：\n':'')+text;
+    const history=latest?.prompt?.replace(/^(?:\s*原需求\s*[：:]\s*)+/,'')??'';
+    const prompt=demo
+      ?'创建长60mm、宽30mm、厚5mm的矩形板，中心直径6mm贯穿孔'
+      :(latest?'原需求：'+history+'\n本次补充或修改：\n':'')+text;
     pending={prompt,provider,images:demo?[]:[...images],parent:demo?null:latest?.id,demo,request_id:newId()};
     closeEditor();
     persist();

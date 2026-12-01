@@ -111,7 +111,8 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             expect(page.locator('nav')).to_be_visible()
             expect(page.locator('#edit-prompt')).to_contain_text('将直径改为')
 
-            write_prompt('创建 60×30×5 mm 矩形板，中心开直径 6 mm 的孔。')
+            original_prompt='创建 60×30×5 mm 矩形板，中心开直径 6 mm 的孔。'
+            write_prompt(original_prompt)
             image=io.BytesIO();Image.new('RGB',(30,30),'white').save(image,'PNG')
             page.locator('#image-input').set_input_files({'name':'reference.png','mimeType':'image/png','buffer':image.getvalue()})
             expect(page.locator('#images img')).to_have_count(1)
@@ -120,7 +121,9 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.locator('[data-nav=conversation]').click()
             expect(page.locator('#images img')).to_have_count(1)
             with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as response:page.locator('#generate').click()
-            job=response.value.json()['id'];expect(page.locator('.user-message')).to_contain_text('矩形板')
+            first=response.value.json()
+            assert first['prompt']==original_prompt
+            job=first['id'];expect(page.locator('.user-message')).to_contain_text('矩形板')
             expect(page.locator('.user-message img')).to_have_count(1);expect(page.locator('#generate')).to_be_disabled()
             store.update(job,status='working',stage='cad_queued',position=2)
             expect(page.locator('.thinking')).to_contain_text('等待 FreeCAD 建模',timeout=15000)
@@ -198,10 +201,16 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             expect(dialog).not_to_be_visible()
             expect(page.locator('#keyboard-prompt')).to_have_value('将厚度改为 8 mm')
             page.locator('#close-keyboard').click()
+            reply_separator='\n本次补充或修改：\n'
+            previous_history=original_prompt+reply_separator+'保留正文中的「原需求：」字样。'
+            legacy_prompt=' 原需求 ： 原需求:  原需求：'+previous_history
+            store.update(job,prompt=legacy_prompt)
             page.reload();expect(page.locator('.model-thumbnail img')).to_be_visible(timeout=30000)
             expect(page.locator('#prompt')).to_have_value('将厚度改为 8 mm')
             with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as response:page.locator('#generate').click()
             second=response.value.json();assert second['parent']==job and second['version']==2
+            assert second['prompt']=='原需求：'+previous_history+reply_separator+'将厚度改为 8 mm'
+            assert store.job(job)['prompt']==legacy_prompt
             expect(page.locator('.user-message')).to_have_count(2);expect(page.locator('.user-message').last).to_have_text('将厚度改为 8 mm')
             plate_parameters=[
                 {'name':'孔径','value':'','source':'unknown','required':True,'reference_value':'6 mm',
@@ -241,6 +250,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
                 form.get_by_role('button',name='确认尺寸并重建').click()
             third=response.value.json()
+            assert third['prompt'].startswith(second['prompt']+reply_separator+'按卡片确认的尺寸重建：\n')
             assert third['plan']['card_values']=={'孔径':'6.2 mm','倒角':'0.5 mm','板长':'60 mm','板宽':'30 mm','板厚':'8 mm'}
             plan={'summary':'尺寸已整理','questions':[],'assumptions':['中心孔贯通'],
                   'measurement':{'parameters':[{'name':'板厚','value':'8 mm','source':'user','required':True},

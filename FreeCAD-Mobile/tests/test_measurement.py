@@ -49,6 +49,36 @@ class MeasurementTests(unittest.TestCase):
                 execute.assert_not_awaited()
                 self.assertEqual(self.store.job(child['id'])['status'],'needs_confirmation')
 
+    def test_rebuild_normalizes_legacy_prefix_and_recovers_pre_upgrade_requests(self):
+        for previously_submitted in (False, True):
+            with self.subTest(previously_submitted=previously_submitted):
+                plan=self.measurement_plan(worker.DEMO)
+                plan['measurement']['parameters'][0].update(name='孔径',value='6 mm',reference_value='6 mm')
+                parent=self.run_plan(plan)
+                history='矩形板，中心贯通孔\n本次补充或修改：\n保留正文中的原需求：和测量记录。'
+                old_prompt='原需求 ： \t原需求: 原需求：'+history
+                self.store.update(parent['id'],prompt=old_prompt)
+                parent=self.store.job(parent['id'])
+                values={'孔径':'6.2 mm'}
+                reply='\n本次补充或修改：\n按卡片确认的尺寸重建：\n孔径：6.2 mm（用户调整值）'
+                if previously_submitted:
+                    legacy_id=self.store.submit(old_prompt+reply,parent['provider'],[],parent['id'],
+                                                request_id='dimensions-'+parent['id'],confirmed_values=values)
+                path='/api/jobs/'+parent['id']+'/confirm-dimensions'
+                payload={'values':values,'revision':parent['updated']}
+                response=self.client.post(path,json=payload)
+                self.assertEqual(response.status_code,202,response.text)
+                child=response.json()
+                if previously_submitted:
+                    self.assertEqual(child['id'],legacy_id)
+                    self.assertEqual(child['prompt'],old_prompt+reply)
+                else:
+                    self.assertEqual(child['prompt'],'原需求：'+history+reply)
+                self.assertEqual(self.client.post(path,json=payload).json()['id'],child['id'])
+                self.assertEqual(self.store.job(parent['id'])['prompt'],old_prompt)
+                versions=self.client.get('/api/jobs',params={'project':parent['project']}).json()
+                self.assertEqual([job['id'] for job in versions],[parent['id'],child['id']])
+
     def test_reference_only_does_not_resolve_unknown_dimension(self):
         row={'name':'孔径','value':'','source':'unknown','reference_value':'6 mm'}
         plan={'measurement':{'parameters':[row]}}
