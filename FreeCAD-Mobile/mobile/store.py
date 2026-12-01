@@ -137,7 +137,7 @@ class Store:
             row = db.execute('SELECT id FROM jobs WHERE request_id=?', (key,)).fetchone()
         return row['id'] if row else None
 
-    def submit(self, prompt, provider, images, parent=None, demo=False, request_id=None):
+    def submit(self, prompt, provider, images, parent=None, demo=False, request_id=None, *, confirmed_values=None, parent_revision=None):
         job_id = str(uuid.uuid4())
         idem = self.request_key(request_id or job_id, prompt, provider, images, parent, demo)
         config = self.provider(provider, True) if not demo else {}
@@ -154,15 +154,25 @@ class Store:
                     raise ValueError('原版本不存在')
                 project = base['project']
                 version = db.execute('SELECT max(version)+1 FROM jobs WHERE project=?', (project,)).fetchone()[0]
+                if confirmed_values is not None and (
+                    version != base['version']+1 or base['status'] not in ('needs_input','needs_confirmation')
+                    or (parent_revision is not None and parent_revision != base['updated'])
+                ):
+                    raise ValueError('尺寸卡片已更新，请打开最新版本')
             else:
                 project, version = str(uuid.uuid4()), 1
                 db.execute('INSERT INTO projects(id,name,created) VALUES(?,?,?)', (project, '固定零件测试' if demo else prompt[:32], time.time()))
             # Snapshot encrypted credentials so changing a provider cannot change a running job.
             snapshot = self.cipher.encrypt(json.dumps(config).encode()).decode()
             now = time.time()
-            db.execute('''INSERT INTO jobs(id,project,version,parent,provider,prompt,images,status,stage,created,updated,request_id,config)
-                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?)''',
-                (job_id,project,version,parent,provider,prompt,json.dumps(images),'demo' if demo else 'pending',now,now,idem,snapshot))
+            stage = 'demo' if demo else 'pending'
+            plan = None
+            if confirmed_values is not None:
+                stage = 'dimensions_confirmed'
+                plan = json.dumps({'card_values': confirmed_values}, ensure_ascii=False)
+            db.execute('''INSERT INTO jobs(id,project,version,parent,provider,prompt,images,status,stage,created,updated,request_id,config,plan)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)''',
+                (job_id,project,version,parent,provider,prompt,json.dumps(images),stage,now,now,idem,snapshot,plan))
         return job_id
 
     def safe_error(self, message):

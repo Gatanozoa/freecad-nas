@@ -17,7 +17,7 @@ from starlette.staticfiles import StaticFiles
 from mobile.store import Store, password_ok, password_hash
 from mobile.provider import probe, normalize_base_url
 from mobile import __version__
-from mobile.measurement import review, approval_digest
+from mobile.measurement import review, approval_digest, card_confirmation, matches_card_values
 
 FILES = {'model.FCStd','model.step','model.stl','report.json','source.py'}
 
@@ -220,6 +220,21 @@ def create_app(store=None):
                             raise ValueError('请等待草稿生成并归档完成')
                         store.update(job['id'],status='confirmed',stage='confirmed')
                     elif parts[2]=='confirm-dimensions':
+                        data = json.loads(await request.body() or b'{}')
+                        if not isinstance(data, dict):
+                            raise ValueError('尺寸确认格式无效')
+                        revision = data.get('revision')
+                        if 'values' in data:
+                            confirmed, descriptions, parameters = card_confirmation(job['plan'] or {}, data['values'])
+                            if job['status']=='needs_input' or not matches_card_values(confirmed, parameters):
+                                prompt = job['prompt']+'\n本次补充或修改：\n按卡片确认的尺寸重建：\n'+'\n'.join(descriptions)
+                                request_id = 'dimensions-'+job['id']
+                                job_id = store.submitted_job(request_id, prompt, job['provider'], [], job['id'], False)
+                                if not job_id:
+                                    job_id = store.submit(prompt, job['provider'], [], job['id'],
+                                                          request_id=request_id, confirmed_values=confirmed,
+                                                          parent_revision=revision if revision is not None else job['updated'])
+                                return JSONResponse(store.job(job_id), 202)
                         with store.db() as db:
                             db.execute('BEGIN IMMEDIATE')
                             current=db.execute('SELECT * FROM jobs WHERE id=?',(job['id'],)).fetchone()
@@ -227,6 +242,8 @@ def create_app(store=None):
                             latest=db.execute('SELECT max(version) FROM jobs WHERE project=?',(current['project'],)).fetchone()[0]
                             if latest!=current['version']: raise ValueError('已有新版本，请确认最新版本的尺寸')
                             if current['status']=='needs_confirmation':
+                                if 'values' in data and (plan != job['plan'] or (revision is not None and revision != current['updated'])):
+                                    raise ValueError('尺寸卡片已更新，请打开最新版本')
                                 if not review(plan)['ready'] or not current['script']:
                                     raise ValueError('必要尺寸或脚本仍不完整，请先补充信息')
                                 if db.execute("SELECT count(*) FROM jobs WHERE status IN ('pending','working','cancelling')").fetchone()[0]>=20:

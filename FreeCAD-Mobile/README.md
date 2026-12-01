@@ -4,7 +4,7 @@
 
 ## 部署
 
-app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.6.0` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
+app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.7.0` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
 
 ## 交互
 
@@ -20,7 +20,7 @@ app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.6.0` 镜像，�
 
 ## 尺寸确认与界面诊断
 
-模型根据照片和文字整理尺寸、单位及数据来源。缺少必要参数时，工作台会提示补充测量值。参数齐全后，检查尺寸确认卡并确认，服务随后执行建模脚本。刷新页面后可继续处理待确认清单。
+模型根据照片和文字整理尺寸、单位、数据来源和参考值。打开「预览与确认尺寸」即可拖动滑块。轨道标出参考值和当前值，手托和矩形板可实时预览草模，其余尺寸显示局部示意。点击「确认尺寸并重建」后，工作台按确认的尺寸提交 FreeCAD。生成的完整模型在会话中查看。
 
 在设置的「连接与存储」中可查看客户端和服务端版本，或检查界面更新。移动键盘遮挡输入栏时，可在会话页复现后打开「键盘与窗口诊断」查看窗口变化记录。
 
@@ -45,3 +45,9 @@ python tests/browser_failed_details.py
 浏览器测试使用隔离临时数据和本地网格，不调用NAS或收费模型。设置 `BROWSER_CHANNEL=msedge` 可使用已安装的Edge。
 
 前端离线随镜像提供Three.js 0.180.0，许可证在 `mobile/web/vendor/LICENSE`；`tests/assets.py` 从官方npm发行包校验SHA-512后更新资源。
+
+### Open Intelligent UI
+
+尺寸卡片在浏览器内按需加载随镜像提供的 Open Intelligent UI Web 0.5.0。
+
+重建 `mobile/web/vendor/iui.js` 时，在临时目录安装 `@open-intelligent-ui/web@0.5.0`、`@open-intelligent-ui/core@0.5.0`、`@ui-sdk/web@0.1.0-beta.13`、`@ui-sdk/core@0.1.0-beta.13` 和 `esbuild@0.28.2`。入口文件 entry.js 内容为 `export {mount} from "@open-intelligent-ui/web"`。运行 `esbuild entry.js --bundle --format=esm --minify --legal-comments=eof --outfile=iui.js`，将产物与对应许可证放入 vendor 目录。

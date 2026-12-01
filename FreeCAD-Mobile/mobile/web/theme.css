@@ -51,7 +51,8 @@ nav{background:var(--paper);border:0;gap:8px}nav a{color:var(--muted)}nav a.acti
   .keyboard-unmeasured{--keyboard-reserve:46%}
   .keyboard-unmeasured .keyboard-entry{bottom:var(--keyboard-reserve)}
   .keyboard-unmeasured::after{content:"";position:absolute;inset:calc(100% - var(--keyboard-reserve)) 0 0;background:#151619}
-  .keyboard-entry textarea{resize:none;width:100%;min-height:44px;max-height:min(112px,calc(var(--chat-visible-height) * .32));padding:10px 12px;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--paper);font-size:16px;line-height:1.45}
+  .keyboard-entry textarea{resize:none;width:100%;min-height:44px;max-height:min(112px,calc(var(--chat-visible-height) * .32));padding:10px 12px;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--paper);font-size:16px;line-height:1.45;overflow-y:auto;scrollbar-width:none}
+  .keyboard-entry textarea::-webkit-scrollbar{display:none}
   .keyboard-entry textarea:focus{outline:0;border-color:var(--accent)}
   .keyboard-entry button{display:grid;place-items:center;width:44px;min-height:44px;padding:0;border-radius:10px}
   #close-keyboard{background:transparent;border-color:transparent}
@@ -118,11 +119,11 @@ nav a[aria-current="page"]{font-weight:700}
 .connection-card .field-note{font-size:12px}
 .connection-retry{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-radius:10px}
 .connection-retry:disabled{opacity:1;background:var(--control);border-color:var(--control);color:var(--muted)}
-.library-controls{max-width:580px;margin-bottom:14px}
+.library-controls{max-width:580px;margin-bottom:16px}
 .library-controls label,.library-note{font-size:12px;color:var(--muted)}
 .library-controls input{width:100%;background:var(--paper);min-height:50px}
-.library-filters{display:flex;flex-wrap:wrap;gap:2px}
-.library-filters button{border-color:transparent;background:transparent;font-size:13px;color:var(--accent);padding:6px}
+.library-filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.library-filters button{border-color:transparent;background:transparent;font-size:13px;color:var(--accent);padding:6px 10px}
 .library-filters button[aria-pressed="true"]{background:var(--viewport);border-color:var(--line)}
 .library-cards{gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr))}
 .library-cards .card{display:flex;align-items:center;gap:14px;padding:11px 12px;border-radius:12px;min-width:0}

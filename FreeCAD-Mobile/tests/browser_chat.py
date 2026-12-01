@@ -203,7 +203,16 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as response:page.locator('#generate').click()
             second=response.value.json();assert second['parent']==job and second['version']==2
             expect(page.locator('.user-message')).to_have_count(2);expect(page.locator('.user-message').last).to_have_text('将厚度改为 8 mm')
-            store.update(second['id'],status='needs_input',stage='needs_input',plan=json.dumps({'questions':['孔径保持 6 mm 吗？'],'measurement':{'parameters':[{'name':'孔径','value':'','source':'unknown','required':True,'measurement_hint':'用卡尺内测量爪测量孔的内径'}],'issues':[]}}))
+            plate_parameters=[
+                {'name':'孔径','value':'','source':'unknown','required':True,'reference_value':'6 mm',
+                 'measurement_hint':'用卡尺内测量爪测量孔的内径'},
+                {'name':'倒角','value':'','reference_value':'0.5 mm','source':'unknown','required':False},
+                *[{'name':name,'value':value,'source':'user','required':True}
+                  for name,value in [('板长','60 mm'),('板宽','30 mm'),('板厚','8 mm')]],
+            ]
+            store.update(second['id'],status='needs_input',stage='needs_input',plan=json.dumps({
+                'questions':['孔径保持 6 mm 吗？'],'measurement':{'parameters':plate_parameters,'issues':[]}
+            }))
             expect(page.locator('.assistant-message').last).to_contain_text('孔径保持',timeout=15000)
             turn=page.locator('.chat-turn').last.bounding_box()
             user=page.locator('.user-message').last.bounding_box()
@@ -213,24 +222,41 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             assert user['x']>assistant['x']
             page.reload();expect(page.locator('.user-message')).to_have_count(2)
             expect(page.locator('.measurement-tip')).to_contain_text('卡尺')
-            page.locator('#edit-prompt').click()
-            page.locator('#keyboard-prompt').fill('孔径保持6mm，厚度改为8mm')
-            with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as response:
-                page.locator('#keyboard-send').click()
-            expect(page.locator('#keyboard-editor')).not_to_be_visible()
+            page.locator('[data-edit-measurements]').click()
+            form=page.locator('.dimension-editor')
+            writes=[]
+            page.on('request',lambda r:writes.append(r.url) if r.method=='POST' else None)
+            hole=form.get_by_role('slider',name='孔径')
+            expect(hole).to_have_value('6')
+            expect(form.locator('figcaption')).to_contain_text('板件草模')
+            before=form.locator('canvas').evaluate('(c)=>c.toDataURL()')
+            hole.press('ArrowRight')
+            hole.press('ArrowRight')
+            expect(hole).to_have_value('6.2')
+            expect(form.locator('.axis-current').first).to_have_text('6.2 mm')
+            expect(form.locator('.axis-ref').first).to_have_text('参考 6 mm')
+            page.wait_for_function('(previous)=>document.querySelector(\'.dimension-editor canvas\').toDataURL()!==previous',arg=before)
+            assert not writes
+            page.screenshot(path=str(screens/'measurement-input-mobile.png'))
+            with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
+                form.get_by_role('button',name='确认尺寸并重建').click()
             third=response.value.json()
+            assert third['plan']['card_values']=={'孔径':'6.2 mm','倒角':'0.5 mm','板长':'60 mm','板宽':'30 mm','板厚':'8 mm'}
             plan={'summary':'尺寸已整理','questions':[],'assumptions':['中心孔贯通'],
                   'measurement':{'parameters':[{'name':'板厚','value':'8 mm','source':'user','required':True},
                                                {'name':'孔径','value':'6 mm','source':'user','required':True},
                                                {'name':'倒角','value':'0.5 mm','source':'estimate','required':False}],'issues':[]}}
             plan['measurement_review']=review(plan)
             store.update(third['id'],status='needs_confirmation',stage='dimensions_review',script=DEMO,plan=json.dumps(plan))
-            expect(page.locator('[data-confirm-dimensions]')).to_be_enabled(timeout=15000)
+            expect(page.locator('[data-edit-measurements]')).to_be_enabled(timeout=15000)
             expect(page.locator('.estimated')).to_contain_text('建议 / 估算')
             expect(page.get_by_text('中心孔贯通', exact=True)).to_be_visible()
             expect(page.locator('.thinking')).to_have_count(0)
             page.screenshot(path=str(screens/'19-measurement-confirmation-mobile.png'),full_page=True)
-            page.locator('[data-confirm-dimensions]').click()
+            page.locator('[data-edit-measurements]').click()
+            expect(form.get_by_role('slider',name='孔径')).to_have_value('6')
+            form.get_by_role('button',name='确认尺寸并重建').click()
+            expect(form).not_to_be_visible()
             expect(page.locator('.thinking')).to_be_visible()
             assert store.job(third['id'])['stage']=='dimensions_confirmed'
             finish(third['id']);expect(page.locator('[data-thumb="'+third['id']+'"] img')).to_be_visible(timeout=30000)
@@ -324,10 +350,45 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.locator('.task-record summary').click()
             expect(page.locator('.task-record li').last).to_contain_text('任务已取消')
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.6.0');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
+            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.7.0');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
             expect(page.locator('body')).not_to_have_class(__import__('re').compile('chat-viewport'))
+            # The wrist-rest draft uses the target side height even when the keyboard's
+            # existing front height is listed first as a separate reference.
+            wrist=client.post('/api/jobs',json={
+                'prompt':'做一个斜面键盘手托','provider':provider,'demo':False
+            }).json()
+            wrist_parameters=[
+                {'name':name,'value':value,'source':'estimate','required':required}
+                for name,value,required in [
+                    ('键盘前高','18 mm',False),('手托总长','320 mm',True),('手托深度','80 mm',True),
+                    ('靠键盘侧顶面高','18 mm',True),('靠人体侧顶面高','14 mm',True),
+                ]
+            ]
+            wrist_plan={'summary':'斜面键盘手托','measurement':{'parameters':wrist_parameters,'issues':[]}}
+            store.update(wrist['id'],status='needs_confirmation',stage='dimensions_review',plan=json.dumps(wrist_plan))
+            page.goto(origin+'/#job/'+wrist['id'])
+            page.locator('[data-edit-measurements]').click()
+            expect(form.locator('figcaption')).to_have_text('手托草模 · 外形与斜面')
+            canvas_before=form.locator('canvas').evaluate('(canvas)=>canvas.toDataURL()')
+            count_before=len(writes)
+            rear=form.get_by_role('slider',name='靠键盘侧顶面高')
+            rear.scroll_into_view_if_needed()
+            bounds=rear.bounding_box()
+            x,y=bounds['x']+bounds['width']/2,bounds['y']+bounds['height']/2
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x+bounds['width']*.12,y,steps=8)
+            page.mouse.up()
+            assert float(rear.input_value())>18
+            expect(form.locator('figcaption')).to_have_text('手托草模 · 外形与斜面')
+            page.wait_for_function("(before)=>document.querySelector('.dimension-editor canvas').toDataURL()!==before",arg=canvas_before)
+            assert len(writes)==count_before
+            page.screenshot(path=str(screens/'measurement-wrist-preview-mobile.png'))
+            form.get_by_role('button',name='关闭').click()
+            expect(form).not_to_be_visible()
+            assert store.job(wrist['id'])['status']=='needs_confirmation'
             assert not errors,errors
             browser.close()
-        print('PASS chat: home, upload, submit, live phases, draft preservation, true STL thumbnail, modal, projections, direct downloads and preview history, refresh, versions, questions, cancel, mobile/desktop, settings, conversation resume, timeline, offline and idempotent retry, separate mobile editing, message alignment, whole-row disclosure')
+        print('PASS chat: home, upload, submit, live phases, draft preservation, true STL thumbnail, modal, projections, direct downloads and preview history, refresh, versions, questions, cancel, mobile/desktop, settings, conversation resume, timeline, offline and idempotent retry, separate mobile editing, message alignment, whole-row disclosure, live measurement drafts and confirmed rebuilds')
     finally:
         client.close();server.should_exit=True;thread.join(timeout=10)

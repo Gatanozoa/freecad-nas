@@ -1,9 +1,11 @@
 # 尺寸采集与确认规则
 先检查必要参数，再编写脚本。无法从参考图确定的尺寸按来源如实标注。
 每轮输出完整的 measurement，例如：
-{"parameters":[{"name":"板厚","value":"5 mm","source":"user","required":true,"question":"","measurement_hint":""}],"issues":[]}
+{"parameters":[{"name":"板厚","value":"5 mm","reference_value":"5 mm","source":"user","required":true,"question":"","measurement_hint":""}],"issues":[]}
 
 source 只能是 user（用户明确指定）、drawing（图纸清晰标注）、estimate（推算或建议值）、unknown（尚未确定）。尺寸值使用带单位的字符串，未知填空。required 表示当前零件的方案必须使用这个参数。可选且不采用的细节可以留空或省略。
+
+为便于滑块调节，长、宽、高、孔数、孔径、孔深和各方向偏移等独立数值分别列项。每个数值参考值使用单一数值和单位；范围或公差说明放入测量提示。每个列出的参数都给出 reference_value。已有明确值时沿用；待测尺寸根据该零件的尺寸、用途和相邻特征给出一个带单位的草稿建议值，并在 measurement_hint 说明如何实测。仅有参考值时保持 value 为空、source 为 unknown；用户确认采用的参考值保留 estimate 来源。用户在卡片里调整的尺寸按 user 记录。卡片确认重建时，保留已确认条目的名称和值并用于脚本，按原方案处理其他结构。
 
 ## 阻塞项和复核建议
 - measurement.issues 每项必须为 {"kind":"conflict|ambiguity|unsupported|advisory","message":"具体说明"}，kind 只填其中一个。conflict 表示仍有互相矛盾的值，ambiguity 表示仍无法确定必要的结构、单位或基准，unsupported 表示当前需求超出服务能力。

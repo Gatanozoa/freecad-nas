@@ -13,7 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mobile.store import Store
 from mobile.provider import generate
 from mobile.script_contract import prepare_script
-from mobile.measurement import review, approved, history_context
+from mobile.measurement import review, approved, approval_digest, history_context, matches_card_values
 
 DEMO='''import FreeCAD as App
 import Part
@@ -155,10 +155,18 @@ async def process(store,job_id):
             store.update(job_id,report=json.dumps(report),stage='archiving')
             await archive(store,job_id); return
         config=json.loads(store.cipher.decrypt(_config(store,job_id).encode()))
-        base=store.job(row['parent'])['script'] if row['parent'] else None
+        parent_job=store.job(row['parent']) if row['parent'] else None
+        base=parent_job['script'] if parent_job else None
         prompt=row['prompt']+history_context(store,row)
         approval=row.get('plan') or {}
         resume_measurements=row['stage']=='dimensions_confirmed' and approved(approval,row['script'])
+        confirmed_plan=approval if resume_measurements else None
+        card_values=approval.get('card_values')
+        if card_values:
+            prompt+='\n本次卡片已确认的尺寸。保留参数名称、数值、单位及上文尺寸来源：\n'+json.dumps(card_values,ensure_ascii=False)
+            assumptions=(parent_job['plan'] or {}).get('assumptions', [])
+            if assumptions:
+                prompt+='\n沿用原方案中的这些建模假设：\n'+json.dumps(assumptions,ensure_ascii=False)
         if resume_measurements:
             prompt+='\n用户已确认的本次尺寸（自动修复不得变更）：\n'+json.dumps(approval.get('measurement'),ensure_ascii=False)
         inherited_images=[]
@@ -187,6 +195,7 @@ async def process(store,job_id):
                     plan.pop(key,None)
                 usage.append(used)
             if row['stage']!='demo':
+                already_approved=approved(plan,plan['script'])
                 dimensions=review(plan)
                 plan['measurement']= {'parameters':dimensions['parameters'],'issues':dimensions['issues']}
                 plan['measurement_review']=dimensions
@@ -196,12 +205,19 @@ async def process(store,job_id):
                 if not dimensions['ready']:
                     plan['script']=''
                 else:
-                    # A repair may reuse approval only for an identical parameter specification.
-                    same_spec=resume_measurements and plan['measurement']==approval.get('measurement') and plan.get('assumptions',[])==approval.get('assumptions',[]) and plan.get('dimensions',[])==approval.get('dimensions',[])
-                    if not (approved(plan,plan['script']) or same_spec):
+                    # Repairs must preserve the specification used for the first approved attempt.
+                    same_spec=confirmed_plan is not None and all(
+                        plan.get(field, [])==confirmed_plan.get(field, [])
+                        for field in ('measurement', 'assumptions', 'dimensions')
+                    )
+                    card_matches=confirmed_plan is None and card_values and matches_card_values(card_values, dimensions['parameters'])
+                    if not (already_approved or same_spec or card_matches):
                         store.update(job_id,plan=json.dumps({k:v for k,v in plan.items() if k!='script'},ensure_ascii=False),script=plan['script'],usage=json.dumps(usage),status='needs_confirmation',stage='dimensions_review')
                         return
                     if not plan['script']: raise ValueError('尺寸已确认但没有可用脚本，请重新生成')
+                    plan['measurement_approval']=approval_digest(plan,plan['script'])
+                    plan['measurement_confirmed_at']=(confirmed_plan or {}).get('measurement_confirmed_at', time.time())
+                    confirmed_plan=plan
             store.update(job_id,plan=json.dumps({k:v for k,v in plan.items() if k!='script'},ensure_ascii=False),script=plan['script'],usage=json.dumps(usage))
             if plan.get('questions'):
                 store.update(job_id,status='needs_input',stage='needs_input'); return

@@ -9,3 +9,188 @@
 @media(prefers-reduced-motion:reduce){.activity-dot{animation:none}}
 .chat-page{height:calc(100dvh - 84px - 76px - env(safe-area-inset-bottom));padding-bottom:8px}.chat-shell{height:100%;min-height:0}.chat-heading{flex-shrink:0}.messages{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 2px 24px;scroll-padding-bottom:20px}.composer-dock{position:relative;bottom:auto;padding-top:10px;flex-shrink:0}.chat-empty{height:100%;min-height:0;display:flex;align-items:center;justify-content:center}.chat-heading h1{margin-bottom:0}.chat-heading{min-height:34px}.chat-turn:last-child{margin-bottom:0}
 @media(max-width:800px){.chat-page{height:calc(100dvh - 70px - 64px - env(safe-area-inset-bottom));padding-bottom:8px}.chat-shell{min-height:0}.composer-dock{bottom:auto}.chat-empty{min-height:0}.composer-shortcuts .field-note{font-size:10px}.composer-shortcuts{gap:0}.composer-shortcuts button{padding-left:4px;padding-right:4px}}
+
+.dimension-editor {
+  color:inherit;
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:18px;
+  width:min(32rem,92vw);
+  max-height:84dvh;
+  padding:0;
+  overflow:hidden;
+}
+.dimension-editor[open] { display:flex; flex-direction:column; }
+.dimension-editor::backdrop { background:#000a; }
+.dimension-editor header,
+.dimension-editor footer {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:space-between;
+  height:auto;
+  gap:12px;
+  padding:12px 18px;
+}
+.dimension-editor footer { border-top:1px solid var(--line); }
+.dimension-editor footer button { flex:none; }
+.dimension-editor [role="status"] { color:#ffb4a5; font-size:13px; overflow-wrap:anywhere; }
+.dimension-editor h2,
+.dimension-editor p { margin:0; }
+.dimension-editor figure {
+  margin:0 18px 8px;
+  border-radius:12px;
+  background:#151617;
+  overflow:hidden;
+  flex:none;
+}
+.dimension-editor canvas { display:block; width:100%; height:clamp(68px,18dvh,180px); touch-action:none; }
+.dimension-editor figcaption { color:var(--muted); font-size:12px; padding:0 12px 8px; }
+.dimension-fields {
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:0 18px;
+  scrollbar-width:thin;
+  scrollbar-color:#56575b transparent;
+}
+.dimension-fields section { padding:12px 0; display:grid; gap:5px; border-top:1px solid var(--line); }
+.dimension-fields .dimension-hint,
+.dimension-fields small { color:var(--muted); font-size:13px; }
+.dimension-axis {
+  --thumb-width:22px;
+  --thumb-height:16px;
+  --rail-height:4px;
+  position:relative;
+  padding-block:11px 9px;
+}
+.dimension-axis .axis-current,
+.dimension-axis .axis-ref {
+  position:absolute;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  line-height:16px;
+  white-space:nowrap;
+  pointer-events:none;
+}
+.dimension-axis .axis-current {
+  top:0;
+  left:var(--current);
+  transform:translateX(calc(-1 * var(--current)));
+  padding:1px 7px;
+  border-radius:999px;
+  color:#ede5dc;
+}
+.dimension-axis .axis-ref {
+  bottom:0;
+  left:var(--reference,50%);
+  transform:translateX(calc(-1 * var(--reference,50%)));
+  color:var(--muted);
+}
+.dimension-axis:has(input:active, input:focus-visible) .axis-current {
+  background:#3b2d23;
+  color:#ffbc84;
+}
+.dimension-axis .axis-control {
+  position:relative;
+}
+.dimension-axis .axis-rail {
+  position:absolute;
+  inset-inline:calc(var(--thumb-width) / 2);
+  top:50%;
+  height:var(--rail-height);
+  transform:translateY(-50%);
+  border-radius:999px;
+  background:#47484c;
+  pointer-events:none;
+}
+.dimension-axis .axis-rail::before {
+  content:"";
+  position:absolute;
+  inset-block:0;
+  left:min(var(--reference,0%),var(--current));
+  right:calc(100% - max(var(--reference,0%),var(--current)));
+  border-radius:inherit;
+  background:var(--accent);
+}
+.dimension-axis .axis-tick {
+  position:absolute;
+  top:calc(50% + var(--thumb-height) / 2 + 2px);
+  left:var(--reference);
+  width:2px;
+  height:4px;
+  transform:translateX(-50%);
+  border-radius:2px;
+  background:var(--muted);
+}
+.dimension-fields .dimension-axis input[type="range"] {
+  --thumb-fill:linear-gradient(#f8f4ef,#dfd8cf);
+  --thumb-ring:0 0 0 0 transparent;
+  --thumb-scale:1;
+  -webkit-appearance:none;
+  appearance:none;
+  -webkit-tap-highlight-color:transparent;
+  position:relative;
+  display:block;
+  width:100%;
+  height:44px;
+  min-height:44px;
+  margin:0;
+  padding:0;
+  border:0;
+  outline:none;
+  box-shadow:none;
+  background:transparent;
+  touch-action:pan-y;
+  cursor:grab;
+}
+.dimension-axis input[type="range"]:focus-visible {
+  --thumb-ring:0 0 0 2px var(--paper),0 0 0 4px var(--accent);
+}
+.dimension-axis input[type="range"]:active {
+  --thumb-fill:linear-gradient(#fff7ee,#f1dbc6);
+  --thumb-scale:1.13;
+  cursor:grabbing;
+}
+.dimension-axis input[type="range"]:disabled { opacity:.6; cursor:default; }
+
+.dimension-axis input::-webkit-slider-runnable-track {
+  height:var(--rail-height);
+  background:transparent;
+  border:0;
+}
+.dimension-axis input::-moz-range-track {
+  height:var(--rail-height);
+  background:transparent;
+  border:0;
+}
+.dimension-axis input::-webkit-slider-thumb {
+  -webkit-appearance:none;
+  width:var(--thumb-width);
+  height:var(--thumb-height);
+  margin-top:calc((var(--rail-height) - var(--thumb-height)) / 2);
+  border:0;
+  border-radius:999px;
+  background:var(--thumb-fill);
+  box-shadow:var(--thumb-ring),0 2px 5px #0008;
+  transform:scale(var(--thumb-scale));
+  transition:var(--thumb-transition,none);
+}
+.dimension-axis input::-moz-range-thumb {
+  width:var(--thumb-width);
+  height:var(--thumb-height);
+  border:0;
+  border-radius:999px;
+  background:var(--thumb-fill);
+  box-shadow:var(--thumb-ring),0 2px 5px #0008;
+  transform:scale(var(--thumb-scale));
+  transition:var(--thumb-transition,none);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .dimension-axis { --thumb-transition:transform 140ms ease-out,box-shadow 140ms ease-out; }
+}
+@media (forced-colors:active) {
+  .dimension-axis .axis-rail { display:none; }
+  .dimension-fields .dimension-axis input[type="range"] { appearance:auto; }
+  .dimension-fields .dimension-axis input[type="range"]:focus-visible { outline:2px solid Highlight; }
+}

@@ -1,7 +1,8 @@
-import {measurementCard} from './measurement-ui.js?v=0.6.0';
-import {trackChatViewport} from './viewport.js?v=0.6.0';
-import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.6.0';
-import {createPreview} from './preview.js?v=0.6.0';
+import {openMeasurementForm} from './measurement-form.js?v=0.7.0';
+import {measurementCard} from './measurement-ui.js?v=0.7.0';
+import {trackChatViewport} from './viewport.js?v=0.7.0';
+import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.7.0';
+import {createPreview} from './preview.js?v=0.7.0';
 // Conversation state is reconstructed from saved project versions, not browser-only messages.
 const thumbnailCache=new Map(); // In-memory only; private model images never enter persistent caches.
 export async function loadThumbnail(job,target,current){
@@ -9,7 +10,7 @@ export async function loadThumbnail(job,target,current){
   try{
     let url=thumbnailCache.get(job.id);
     if(!url){
-      const {mountViewer}=await import('./viewer.js?v=0.6.0');
+      const {mountViewer}=await import('./viewer.js?v=0.7.0');
       if(!current())return;
       const staging=document.createElement('div');
       staging.className='thumbnail-stage';
@@ -298,7 +299,21 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
         const previous = chatPositions.get(scope);
         const firstRender = turns.childElementCount===0;
         turns.innerHTML=jobs.length?jobs.map(j=>`<article class="chat-turn"><div class="user-message"><p>${esc(userText(j))}</p>${j.images.length?`<div class="message-images">${j.images.map((img,i)=>`<a href="/api/uploads/${img}" target="_blank" rel="noopener"><img src="/api/uploads/${img}" alt="参考图 ${i+1}"></a>`).join('')}</div>`:''}</div><div class="assistant-message">${active(j)?response(j):''}${taskRecord(j,{esc,active},expanded.has(j.id))}${active(j)?'':response(j)}<a class="task-details" href="#detail/${j.id}">任务详情 · 查看版本</a></div></article>`).join(''):'<div class="chat-empty"><h2>今天想做什么零件？</h2></div>';
-        turns.querySelectorAll('[data-confirm-dimensions]').forEach(b=>b.onclick=()=>jobAction(b,b.dataset.confirmDimensions,'confirm-dimensions'));
+        const editMeasurements=turns.querySelector('[data-edit-measurements]');
+        if(editMeasurements)editMeasurements.onclick=async()=>{
+          const job=latest;
+          editMeasurements.disabled=true;
+          try{
+            await openMeasurementForm(host,job,async values=>{
+              if(!alive()||latest?.id!==job.id)throw Error('请打开最新的尺寸卡片');
+              if(pending||sending||uploading)throw Error('请等当前消息或附件发送完成');
+              const confirmed=await post('jobs/'+job.id+'/confirm-dimensions',{values,revision:job.updated});
+              if(confirmed.id!==job.id)onSubmitted(confirmed,alive());
+              else if(alive())await refresh();
+            });
+          }catch(error){if(alive())toast('尺寸卡片加载失败，可在会话中填写尺寸。')}
+          finally{editMeasurements.disabled=false}
+        };
         host.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>preview.open(jobs.find(j=>j.id===b.dataset.preview)));
         turns.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>jobAction(b,b.dataset.cancel,'cancel'));
         thumbnails(jobs,++thumbEpoch).catch(()=>{});
@@ -335,6 +350,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   refresh();
   return ()=>{
     if(signature)chatPositions.set(scope,{expanded:new Set([...turns.querySelectorAll('[data-record][open]')].map(node=>node.dataset.record)),scrollTop:messages.scrollTop,atEnd:messages.scrollTop+messages.clientHeight>=messages.scrollHeight-24});
+    host.querySelector('.dimension-editor[open]')?.close();
     closeEditor(false);viewport.dispose();disposed=true;clearTimeout(timer);++thumbEpoch;preview.dispose();
     host.classList.remove('chat-page','chat-home');
   };

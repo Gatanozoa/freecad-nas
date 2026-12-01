@@ -72,7 +72,7 @@ async def generate(config, prompt, images=(), base=None, feedback=None):
             raise ValueError('模型返回的说明字段格式错误')
     if len(plan['script']) > 50000:
         raise ValueError('脚本为空或超过 50000 字符')
-    for key in ('measurement_approval','measurement_confirmed_at','measurement_review'):
+    for key in ('measurement_approval','measurement_confirmed_at','measurement_review','card_values'):
         plan.pop(key,None)
     dimensions = review(plan, model_response=True)
     plan['questions'] = dimensions['questions']

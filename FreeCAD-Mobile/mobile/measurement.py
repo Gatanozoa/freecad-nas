@@ -1,6 +1,8 @@
 """Fail-closed measurement gate; model suggestions never count as user approval."""
+from decimal import Decimal
 import hashlib
 import json
+import re
 
 SOURCES = {'user', 'drawing', 'estimate', 'unknown'}
 ISSUE_KINDS = {'conflict', 'ambiguity', 'unsupported', 'advisory'}
@@ -55,7 +57,12 @@ def review(plan, *, model_response=False):
         if not isinstance(required,bool): raise ValueError('尺寸必要性字段无效')
         hint=item.get('measurement_hint','');question=item.get('question','')
         if not isinstance(hint,str) or not isinstance(question,str): raise ValueError('测量提示格式错误')
-        parameter={'name':name,'value':value.strip(),'source':source,'required':required,
+        reference = item.get('reference_value') or value.strip()
+        if not isinstance(reference, str) or len(reference) > 300:
+            raise ValueError('参考值需为带单位的简短文本')
+        if model_response and not reference.strip():
+            raise ValueError(f'请为{name}提供可用于草稿的具体参考值。保持未知实际值为空。')
+        parameter={'reference_value':reference.strip(),'name':name,'value':value.strip(),'source':source,'required':required,
                    'measurement_hint':hint[:1000], 'question':question[:500]}
         parameters.append(parameter)
         if required and (not value.strip() or source=='unknown'):
@@ -76,6 +83,50 @@ def review(plan, *, model_response=False):
     return {'parameters': parameters, 'issues': issues, 'advisories': advisories, 'missing': missing,
             'questions': list(dict.fromkeys(questions))[:3],
             'ready': not (missing or issues or questions)}
+
+def dimension_value(value):
+    """Compare scalar values independently of spacing and trailing zeroes."""
+    match = re.fullmatch(r'([Ø⌀ΦφRr±]?)\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([^\s\d]*)', value)
+    if not match:
+        return value
+    prefix, number, unit = match.groups()
+    if prefix in ('Ø', '⌀', 'Φ', 'φ'):
+        prefix = 'Ø'
+    units = {'毫米': 'mm', '厘米': 'cm', '米': 'm', '英寸': 'in', 'inch': 'in', '微米': 'μm', 'µm': 'μm', '度': '°'}
+    return prefix.lower(), Decimal(number), units.get(unit.lower(), unit.lower())
+
+
+def matches_card_values(confirmed, parameters):
+    planned = {p['name']: p['value'] for p in parameters if p['value']}
+    return confirmed.keys() == planned.keys() and all(
+        dimension_value(value) == dimension_value(planned[name]) for name, value in confirmed.items()
+    )
+
+
+def card_confirmation(plan, values):
+    parameters = review(plan)['parameters']
+    names = {parameter['name'] for parameter in parameters}
+    if not names or not isinstance(values, dict) or values.keys() != names:
+        raise ValueError('尺寸清单已变化，请重新打开卡片')
+    confirmed, descriptions = {}, []
+    for parameter in parameters:
+        name = parameter['name']
+        value = values[name]
+        if not isinstance(value, str) or len(value) > 300 or (parameter['required'] and not value.strip()):
+            raise ValueError('请先补充有效的' + name)
+        value = value.strip()
+        if not value:
+            continue
+        confirmed[name] = value
+        if value == parameter['value'] and parameter['source'] != 'unknown':
+            source = {'user': '沿用用户提供值', 'drawing': '沿用图纸标注', 'estimate': '沿用估算值'}[parameter['source']]
+        elif value == parameter['reference_value']:
+            source = '采用估算参考值'
+        else:
+            source = '用户调整值'
+        descriptions.append(f'{name}：{value}（{source}）')
+    return confirmed, descriptions, parameters
+
 
 def approval_digest(plan, script):
     payload=[script, plan.get('measurement'),plan.get('assumptions',[]),plan.get('dimensions',[])]

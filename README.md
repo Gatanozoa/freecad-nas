@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | CAD 网关 | `ghcr.io/gatanozoa/freecad-agent-gateway:1.3.0` | [部署 Gateway 和 Worker](deploy/cad/README.md) |
 | CAD 执行器 | `ghcr.io/gatanozoa/freecad-agent-worker:1.3.0` | 与 Gateway 在同一个 Compose 项目中启动 |
-| 移动工作台 | `ghcr.io/gatanozoa/freecad-mobile:0.6.0` | [连接 CAD 服务并启动工作台](deploy/mobile/README.md) |
+| 移动工作台 | `ghcr.io/gatanozoa/freecad-mobile:0.7.0` | [连接 CAD 服务并启动工作台](deploy/mobile/README.md) |
 
 先启动 CAD 服务，在 `/admin` 登录并为每个客户端创建独立的 Agent 口令。客户端通过 `/mcp` 提交任务，可通过 `/healthz` 检查服务状态。远程访问请使用 HTTPS。
 

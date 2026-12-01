@@ -24,6 +24,42 @@ class MeasurementTests(unittest.TestCase):
             cad.assert_not_awaited()
         return self.store.job(job['id'])
 
+    def test_rebuild_from_card_requires_matching_generated_values(self):
+        for generated in ('6.20毫米','7 mm'):
+            plan=self.measurement_plan(worker.DEMO)
+            entry=plan['measurement']['parameters'][0]
+            entry.update(name='孔径', value='6 mm', reference_value='6 mm')
+            row=self.run_plan(plan)
+            url='/api/jobs/'+row['id']+'/confirm-dimensions'
+            payload={'values':{'孔径':'6.2 mm'},'revision':row['updated']}
+            self.assertEqual(self.client.post(url,json={**payload,'revision':0}).status_code,400)
+            response=self.client.post(url,json=payload)
+            self.assertEqual(response.status_code,202,response.text)
+            child=response.json()
+            self.assertEqual(child['stage'],'dimensions_confirmed')
+            self.assertEqual(child['parent'],row['id'])
+            self.assertEqual(child['id'],self.client.post(url,json=payload).json()['id'])
+            self.assertEqual(self.client.post(url,json={'values':{'孔径':'7 mm'}}).status_code,400)
+            entry['value']=generated
+            with patch('mobile.worker.generate',AsyncMock(return_value=(plan,{}))),patch('mobile.worker.execute',AsyncMock(return_value={})) as execute,patch('mobile.worker.archive',AsyncMock()):
+                asyncio.run(worker.process(self.store,child['id']))
+            if generated=='6.20毫米':
+                execute.assert_awaited_once()
+            else:
+                execute.assert_not_awaited()
+                self.assertEqual(self.store.job(child['id'])['status'],'needs_confirmation')
+
+    def test_reference_only_does_not_resolve_unknown_dimension(self):
+        row={'name':'孔径','value':'','source':'unknown','reference_value':'6 mm'}
+        plan={'measurement':{'parameters':[row]}}
+        result=review(plan,model_response=True)
+        self.assertFalse(result['ready'])
+        self.assertEqual(result['missing'][0]['reference_value'],'6 mm')
+        del row['reference_value']
+        with self.assertRaisesRegex(ValueError,'孔径'):
+            review(plan,model_response=True)
+        self.assertFalse(review(plan)['ready'])
+
     def test_missing_measurements_never_submit_despite_script(self):
         plan=self.measurement_plan(worker.DEMO)
         plan['measurement']['parameters'].append({'name':'板厚','value':'','source':'unknown','required':True,'question':'板厚是多少？','measurement_hint':'用卡尺夹住上下平面'})
@@ -53,7 +89,7 @@ class MeasurementTests(unittest.TestCase):
     def test_wrist_rest_advisories_after_model_correction_allow_one_confirmation(self):
         plan = self.measurement_plan(worker.DEMO)
         plan['measurement']['parameters'] = [
-            {'name': name, 'value': value, 'source': source, 'required': required}
+            {'name': name, 'value': value, 'reference_value': value or '省略装饰', 'source': source, 'required': required}
             for name, value, source, required in [
                 ('手托总长', '320 mm', 'estimate', True),
                 ('手托深度', '80 mm', 'estimate', True),
