@@ -1,7 +1,7 @@
 """Explicit Chat Completions adapter; never guesses vision support from model name."""
 import json
 from pathlib import Path
-from mobile.measurement import review
+from mobile.measurement import review_generated_plan
 import httpx
 from urllib.parse import urlsplit
 
@@ -43,6 +43,14 @@ result 必须在模块顶层赋值，不是JSON字段，不是仅存在于函数
 不能将 result 设为 None、字典、文件名、函数或Document本身；不要只给其他变量赋值后遗漏result。'''
 
 MEASUREMENT_RULES = (Path(__file__).parent/'rules/measurement.md').read_text(encoding='utf-8')
+DEFAULT_MAX_TOKENS = 32768
+
+
+class ModelOutputError(ValueError):
+    def __init__(self, message, usage):
+        super().__init__(message)
+        self.usage = usage
+
 
 async def generate(config, prompt, images=(), base=None, feedback=None):
     content = [{'type':'text','text':prompt}]
@@ -53,32 +61,52 @@ async def generate(config, prompt, images=(), base=None, feedback=None):
     messages.append({'role':'user','content':content if images else prompt})
     if feedback:
         messages.append({'role':'user','content':'按以下反馈修订上次结果，保留用户要求：\n'+feedback})
+    payload = {'model': config['model'], 'messages': messages,
+               'max_tokens': config.get('max_tokens') or DEFAULT_MAX_TOKENS}
+    if config.get('reasoning_effort'):
+        payload['reasoning_effort'] = config['reasoning_effort']
     async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15), follow_redirects=False) as client:
         response = await client.post(endpoint_url(config),
             headers={'Authorization':'Bearer '+config['key']},
-            json={'model':config['model'],'messages':messages})
+            json=payload)
         if not response.is_success:
             raise ValueError(f'模型服务返回 HTTP {response.status_code}：'+provider_error(response.status_code))
+
+    usage = {'finish_reason': None}
+    try:
         body = response.json()
-    text = body['choices'][0]['message']['content']
-    if not isinstance(text, str):
-        raise ValueError('模型未返回文本结果')
-    start, end = text.find('{'), text.rfind('}')
-    plan = json.loads(text[start:end+1])
-    if not isinstance(plan, dict) or not isinstance(plan.get('script'),str):
-        raise ValueError('模型返回格式不完整：缺少完整脚本')
-    for key in ('questions','assumptions','dimensions'):
-        if not isinstance(plan.get(key,[]),list) or any(not isinstance(x,str) for x in plan.get(key,[])):
-            raise ValueError('模型返回的说明字段格式错误')
-    if len(plan['script']) > 50000:
-        raise ValueError('脚本为空或超过 50000 字符')
+    except ValueError as exc:
+        raise ModelOutputError('模型服务未返回有效的 JSON 响应', usage) from exc
+    raw_usage = body.get('usage') if isinstance(body, dict) else None
+    if isinstance(raw_usage, dict):
+        usage.update(raw_usage)
+    choice = None
+    try:
+        choice = body['choices'][0]
+    except (IndexError, KeyError, TypeError):
+        pass
+    if not isinstance(choice, dict):
+        raise ModelOutputError('模型服务未返回生成结果', {**usage, 'finish_reason': None})
+    usage['finish_reason'] = choice.get('finish_reason')
+    if usage['finish_reason'] == 'length':
+        raise ModelOutputError('模型输出被截断（finish_reason=length），请缩短方案或提高输出上限', usage)
+    message = choice.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise ModelOutputError('模型未返回文本结果', usage)
+    start, end = content.find('{'), content.rfind('}')
+    try:
+        plan = json.loads(content[start:end+1])
+    except ValueError as exc:
+        raise ModelOutputError('模型未返回完整的建模方案 JSON', usage) from exc
+    try:
+        dimensions = review_generated_plan(plan)
+    except (TypeError, ValueError) as exc:
+        raise ModelOutputError(str(exc), usage) from exc
     for key in ('measurement_approval','measurement_confirmed_at','measurement_review','card_values'):
         plan.pop(key,None)
-    dimensions = review(plan, model_response=True)
     plan['questions'] = dimensions['questions']
-    if dimensions['ready'] and not plan['script'].strip():
-        raise ValueError('必要尺寸已齐全，请生成完整建模脚本供用户整表确认')
-    return plan, body.get('usage')
+    return plan, usage
 
 async def probe(config, vision=False):
     from PIL import Image

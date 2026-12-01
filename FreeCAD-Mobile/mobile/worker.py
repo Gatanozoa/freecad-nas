@@ -11,9 +11,9 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mobile.store import Store
-from mobile.provider import generate
+from mobile.provider import generate, ModelOutputError
 from mobile.script_contract import prepare_script
-from mobile.measurement import review, approved, approval_digest, history_context, matches_card_values
+from mobile.measurement import review, review_generated_plan, approved, approval_digest, generation_prompt, matches_card_values
 
 DEMO='''import FreeCAD as App
 import Part
@@ -157,7 +157,7 @@ async def process(store,job_id):
         config=json.loads(store.cipher.decrypt(_config(store,job_id).encode()))
         parent_job=store.job(row['parent']) if row['parent'] else None
         base=parent_job['script'] if parent_job else None
-        prompt=row['prompt']+history_context(store,row)
+        prompt=generation_prompt(store,row)
         approval=row.get('plan') or {}
         resume_measurements=row['stage']=='dimensions_confirmed' and approved(approval,row['script'])
         confirmed_plan=approval if resume_measurements else None
@@ -181,22 +181,26 @@ async def process(store,job_id):
             cancelled(store,job_id)
             if resume_measurements and attempt==row['attempt']:
                 plan={**approval,'script':row['script']}
+                dimensions=review(plan)
             elif row['stage']=='demo':
                 plan={'summary':'60 × 30 × 5 mm 矩形板，中心 Ø6 mm 贯穿孔','dimensions':['长 60 mm','宽 30 mm','厚 5 mm','中心孔 Ø6 mm'],'assumptions':[],'questions':[],'script':DEMO}
             else:
                 store.update(job_id,stage='generating' if attempt==0 else 'repairing',attempt=attempt)
                 try:
                     plan,used=await interruptible(store,job_id,generate(config,prompt,images,base,feedback))
+                    usage.append({'finish_reason':None, **(used or {})})
+                    dimensions=review_generated_plan(plan)
                 except (ValueError,KeyError,TypeError) as exc:
+                    if isinstance(exc, ModelOutputError):
+                        usage.append(exc.usage)
+                    store.update(job_id,usage=json.dumps(usage))
                     if attempt: raise
-                    feedback='上次建模方案校验未通过。请按约定返回完整 JSON 对象。'+store.safe_error(exc)
+                    feedback='上次建模方案校验未通过。请精简说明，按约定返回完整 JSON 对象。'+store.safe_error(exc)
                     continue
                 for key in ('measurement_approval','measurement_confirmed_at'):
                     plan.pop(key,None)
-                usage.append(used)
             if row['stage']!='demo':
                 already_approved=approved(plan,plan['script'])
-                dimensions=review(plan)
                 plan['measurement']= {'parameters':dimensions['parameters'],'issues':dimensions['issues']}
                 plan['measurement_review']=dimensions
                 plan['questions']=dimensions['questions']

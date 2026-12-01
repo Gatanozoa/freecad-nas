@@ -7,7 +7,7 @@ from unittest.mock import patch,AsyncMock
 import httpx
 import test_mobile
 from mobile import worker
-from mobile.measurement import review,approval_digest
+from mobile.measurement import CARD_REBUILD_HEADER, DEFAULT_QUESTION, MODIFICATION_SEPARATOR, review, approval_digest
 
 class MeasurementTests(unittest.TestCase):
     setUp=test_mobile.MobileTests.setUp
@@ -90,19 +90,111 @@ class MeasurementTests(unittest.TestCase):
             review(plan,model_response=True)
         self.assertFalse(review(plan)['ready'])
 
+    def test_rebuild_deduplicates_repeated_card_values_only(self):
+        plan=self.measurement_plan('')
+        plan['measurement']['parameters']=[
+            {'name':'螺距','value':'1.5 mm','source':'user'},
+            {'name':'牙宽','value':'','source':'unknown','reference_value':'0.8 mm'},
+        ]
+        parent=self.run_plan(plan)
+        self.assertEqual(parent['status'],'needs_input')
+        old_prompt=MODIFICATION_SEPARATOR.join([
+            '建一个有螺纹的零件',
+            CARD_REBUILD_HEADER+'\n螺距：2 mm（用户调整值）',
+            '保留入口倒角，检查为什么内侧没有螺纹。',
+            CARD_REBUILD_HEADER+'\n螺距：1.50毫米（用户调整值）',
+            CARD_REBUILD_HEADER+'\n螺距：1.5 mm（沿用估算值）',
+        ])
+        self.store.update(parent['id'],prompt=old_prompt)
+        path='/api/jobs/'+parent['id']+'/confirm-dimensions'
+        payload={'values':{'螺距':'1.5 mm','牙宽':'0.8 mm'},'revision':self.store.job(parent['id'])['updated']}
+        response=self.client.post(path,json=payload)
+        self.assertEqual(response.status_code,202,response.text)
+        child=response.json()
+        self.assertEqual(child['prompt'].count(CARD_REBUILD_HEADER),1)
+        self.assertIn('此前卡片确认的尺寸：\n螺距：2 mm',child['prompt'])
+        self.assertIn('保留入口倒角',child['prompt'])
+        self.assertIn('牙宽：0.8 mm',child['prompt'])
+        self.assertNotIn('1.50毫米',child['prompt'])
+        self.assertEqual(self.client.post(path,json=payload).json()['id'],child['id'])
+        self.assertEqual(self.store.job(parent['id'])['prompt'],old_prompt)
+
+    def test_long_request_compacts_only_the_model_context(self):
+        plan=self.measurement_plan(worker.DEMO)
+        parent=self.run_plan(plan)
+        original='原需求：制作带孔矩形板'
+        early='早期讨论原文'+'甲'*4100
+        self.store.update(parent['id'],prompt=MODIFICATION_SEPARATOR.join([original,early]))
+        current=MODIFICATION_SEPARATOR.join([original,early,'倒角改为 1 mm','中心孔改为 6 mm'])
+        child=self.job(prompt=current,provider=parent['provider'],demo=False,parent=parent['id'])
+        gen=AsyncMock(return_value=(plan,None))
+        with patch('mobile.worker.generate',gen):
+            asyncio.run(worker.process(self.store,child['id']))
+        prompt=gen.call_args.args[1]
+        self.assertTrue(prompt.startswith('早期修改已省略。\n'+original))
+        self.assertIn('60 × 30 × 5 mm',prompt)
+        self.assertIn('倒角改为 1 mm',prompt)
+        self.assertIn('中心孔改为 6 mm',prompt)
+        self.assertNotIn('早期讨论原文',prompt)
+        self.assertEqual(self.store.job(child['id'])['prompt'],current)
+
     def test_missing_measurements_never_submit_despite_script(self):
         plan=self.measurement_plan(worker.DEMO)
-        plan['measurement']['parameters'].append({'name':'板厚','value':'','source':'unknown','required':True,'question':'板厚是多少？','measurement_hint':'用卡尺夹住上下平面'})
+        plan['questions']=[DEFAULT_QUESTION]
+        plan['measurement']['parameters'].append({'name':'板厚','value':'','reference_value':'5 mm','source':'unknown','required':True,'question':'板厚是多少？','measurement_hint':'用卡尺夹住上下平面'})
         row=self.run_plan(plan)
         self.assertEqual(row['status'],'needs_input');self.assertEqual(row['script'],'')
-        self.assertIn('板厚是多少？',row['plan']['questions'])
+        self.assertEqual(row['plan']['questions'],['板厚是多少？'])
         self.assertIn('卡尺',row['plan']['measurement']['parameters'][1]['measurement_hint'])
         self.assertEqual(self.client.post('/api/jobs/'+row['id']+'/confirm-dimensions',json={}).status_code,400)
 
     def test_missing_assessment_and_conflicting_dimensions_block(self):
-        for plan in [{'script':worker.DEMO,'questions':[]},self.measurement_plan(worker.DEMO)]:
-            if 'measurement' in plan:plan['measurement']['issues']=['图纸板厚5mm与文字8mm冲突，请确认']
-            self.assertEqual(self.run_plan(plan)['status'],'needs_input')
+        invalid=self.run_plan({'script':worker.DEMO,'questions':[]})
+        self.assertEqual(invalid['status'],'failed')
+        self.assertIn('尺寸参数表',invalid['error'])
+        self.assertEqual(len(invalid['usage']),2)
+        conflict=self.measurement_plan(worker.DEMO)
+        conflict['measurement']['issues']=[{'kind':'conflict','message':'图纸板厚5mm与文字8mm冲突，请确认'}]
+        self.assertEqual(self.run_plan(conflict)['status'],'needs_input')
+
+    def test_truncated_and_empty_model_output_are_retried_with_usage(self):
+        complete=self.measurement_plan(worker.DEMO)
+        empty={'summary':'整体最大高度为 16 mm，','script':'','dimensions':[],'assumptions':[],
+               'measurement':{'parameters':[],'issues':[]},'questions':[]}
+        for first,second,expected,error in [
+            (('stop',empty),('stop',empty),'failed','尺寸参数表'),
+            (('length',complete),('stop',complete),'needs_confirmation','输出被截断'),
+        ]:
+            with self.subTest(expected=expected):
+                replies=iter([first,second])
+                requests=[]
+
+                def respond(request):
+                    requests.append(json.loads(request.content))
+                    reason,plan=next(replies)
+                    return httpx.Response(200,json={
+                        'choices':[{'finish_reason':reason,'message':{'content':json.dumps(plan)}}],
+                        'usage':{'prompt_tokens':5430,'completion_tokens':33397,
+                                 'completion_tokens_details':{'reasoning_tokens':31059}},
+                    })
+
+                real_client=httpx.AsyncClient
+                job=self.job(prompt='按已确认尺寸建模，整体最大高度 16 mm。',provider=self.provider(),demo=False)
+                with patch('mobile.provider.httpx.AsyncClient',lambda **kw:real_client(transport=httpx.MockTransport(respond),**kw)), \
+                     patch('mobile.worker.execute',AsyncMock()) as execute:
+                    asyncio.run(worker.process(self.store,job['id']))
+                    execute.assert_not_awaited()
+                saved=self.store.job(job['id'])
+                self.assertEqual(len(requests),2)
+                self.assertIn(error,requests[1]['messages'][-1]['content'])
+                self.assertEqual(saved['status'],expected)
+                self.assertEqual([u['finish_reason'] for u in saved['usage']],[first[0],second[0]])
+                self.assertEqual(saved['usage'][0]['completion_tokens_details']['reasoning_tokens'],31059)
+                if expected=='failed':
+                    self.assertIn(error,saved['error'])
+                else:
+                    self.assertTrue(saved['script'].strip())
+                    self.assertTrue(saved['plan']['measurement']['parameters'])
 
     def test_estimates_require_explicit_confirmation_and_resume_without_llm(self):
         plan=self.measurement_plan(worker.DEMO);plan['measurement']['parameters'][0]['source']='estimate'
@@ -224,7 +316,7 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/jobs/'+second['id']+'/cancel',json={}).json()['status'],'cancelled')
 
     def test_history_contains_previous_questions_and_measurements(self):
-        plan=self.measurement_plan('');plan['questions']=['请测量孔径'];plan['measurement']['parameters'].append({'name':'孔径','value':'','source':'unknown'})
+        plan=self.measurement_plan('');plan['questions']=['请测量孔径'];plan['measurement']['parameters'].append({'name':'孔径','value':'','reference_value':'6 mm','source':'unknown'})
         parent=self.run_plan(plan)
         child=self.job(provider=self.provider(),demo=False,parent=parent['id'])
         gen=AsyncMock(return_value=(plan,None))

@@ -38,16 +38,33 @@ class SettingsTests(unittest.TestCase):
         pid=self.save().json()['id'];self.assertEqual(self.save(id=pid,key='',model='new').status_code,200)
         self.assertEqual(Store(self.temp.name).provider(pid,True)['key'],'secret-key')
     def test_saved_configuration_is_used_by_backend(self):
-        pid=self.save().json()['id'];config=Store(self.temp.name).provider(pid,True);requests=[]
+        pid=self.save(max_tokens=8192,reasoning_effort=' low ').json()['id']
+        config=Store(self.temp.name).provider(pid,True);requests=[]
         def handler(request):
             requests.append(request)
-            return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps({'script':'result=None','questions':[]})}}]})
+            plan={'script':'','questions':['板厚是多少？'],'measurement':{'parameters':[],'issues':[]}}
+            return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps(plan)}}]})
         real=httpx.AsyncClient
         with patch('mobile.provider.httpx.AsyncClient',lambda **kwargs:real(transport=httpx.MockTransport(handler),**kwargs)):
             asyncio.run(generate(config,'测试'))
         self.assertEqual(requests[0].headers['authorization'],'Bearer secret-key')
-        self.assertEqual(json.loads(requests[0].content)['model'],'model-id')
+        sent=json.loads(requests[0].content)
+        self.assertEqual(sent['model'],'model-id')
+        self.assertEqual(sent['max_tokens'],8192)
+        self.assertEqual(sent['reasoning_effort'],'low')
         self.assertEqual(str(requests[0].url),'https://provider.test/v1/chat/completions')
+
+    def test_optional_limits_can_be_preserved_and_cleared(self):
+        for value in (True, 0, -1, '8192'):
+            self.assertEqual(self.save(max_tokens=value).status_code,400)
+        self.assertEqual(self.save(reasoning_effort=[]).status_code,400)
+        pid=self.save(max_tokens=8192,reasoning_effort='low').json()['id']
+        saved=self.save(id=pid,key='',model='new').json()
+        self.assertEqual((saved['max_tokens'],saved['reasoning_effort']),(8192,'low'))
+        saved=self.save(id=pid,key='',max_tokens=None,reasoning_effort='').json()
+        self.assertNotIn('max_tokens',saved)
+        self.assertNotIn('reasoning_effort',saved)
+
     def test_unsupported_protocol_error(self):
         response=self.save(url='https://provider.test/v1/responses');self.assertEqual(response.status_code,400)
 

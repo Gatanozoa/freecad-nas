@@ -114,14 +114,16 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(r.json()['code'],'ARCHIVE_MISSING')
     def test_needs_input_no_cad_submission(self):
         pid=self.provider();j=self.job(demo=False,provider=pid)
-        plan={'script':'','questions':['孔径是多少？'],'summary':'需要尺寸','assumptions':[]}
+        plan={'script':'','questions':['孔径是多少？'],'summary':'需要尺寸','assumptions':[],
+              'measurement':{'parameters':[],'issues':[]}}
         with patch('mobile.worker.generate',AsyncMock(return_value=(plan,{'total_tokens':10}))),patch('mobile.worker.cad_call',AsyncMock()) as cad:
             asyncio.run(worker.process(self.store,j['id']));cad.assert_not_awaited()
         self.assertEqual(self.store.job(j['id'])['status'],'needs_input')
     def test_modify_passes_base_script(self):
         parent=self.job();self.store.update(parent['id'],script=worker.DEMO,status='confirmed')
         pid=self.provider();j=self.job(demo=False,provider=pid,parent=parent['id'])
-        gen=AsyncMock(return_value=({'script':'','questions':['确认孔径'],'summary':'','assumptions':[]},None))
+        gen=AsyncMock(return_value=({'script':'','questions':['确认孔径'],'summary':'','assumptions':[],
+                                    'measurement':{'parameters':[],'issues':[]}},None))
         with patch('mobile.worker.generate',gen):asyncio.run(worker.process(self.store,j['id']))
         self.assertEqual(gen.call_args.args[3],worker.DEMO)
     def test_confirmation_gated_and_same_job(self):

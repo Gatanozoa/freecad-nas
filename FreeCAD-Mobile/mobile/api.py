@@ -18,7 +18,8 @@ from starlette.staticfiles import StaticFiles
 from mobile.store import Store, password_ok, password_hash
 from mobile.provider import probe, normalize_base_url
 from mobile import __version__
-from mobile.measurement import review, approval_digest, card_confirmation, matches_card_values
+from mobile.measurement import (CARD_REBUILD_HEADER, MODIFICATION_SEPARATOR, approval_digest, card_confirmation,
+                                matches_card_values, normalize_card_history, review)
 
 FILES = {'model.FCStd','model.step','model.stl','report.json','source.py'}
 
@@ -112,15 +113,27 @@ def create_app(store=None):
                     if not isinstance(key,str): raise ValueError('Key 格式不正确')
                     key=key.strip()
                     if key.lower().startswith('bearer '): key=key[7:].strip()
-                    old=None
                     if not key:
                         if not data.get('id'): raise ValueError('首次添加模型时需要填写 API Key')
-                        old=store.provider(provider_id,True); key=old['key']
+                        key=store.provider(provider_id,True)['key']
                     if len(key)>4096:
                         raise ValueError('Key 过长')
                     record={k:data[k] for k in ('name','url','model')}
                     record['vision']=bool(data.get('vision')); record['verified_text']=None; record['verified_vision']=None
                     with store.db() as db:
+                        prior = db.execute('SELECT data FROM providers WHERE id=?', (provider_id,)).fetchone()
+                        previous = json.loads(prior['data']) if prior else {}
+                        max_tokens = data.get('max_tokens', previous.get('max_tokens'))
+                        if max_tokens is not None:
+                            if type(max_tokens) is not int or max_tokens < 1:
+                                raise ValueError('输出上限需为正整数')
+                            record['max_tokens'] = max_tokens
+                        effort = data.get('reasoning_effort', previous.get('reasoning_effort'))
+                        if effort is not None:
+                            if not isinstance(effort, str) or len(effort.strip()) > 40:
+                                raise ValueError('推理强度格式不正确')
+                            if effort.strip():
+                                record['reasoning_effort'] = effort.strip()
                         db.execute('INSERT OR REPLACE INTO providers VALUES(?,?,?)',(provider_id,json.dumps(record),store.cipher.encrypt(key.encode()).decode()))
                         if data.get('make_default') or not db.execute("SELECT 1 FROM preferences WHERE name='default_provider'").fetchone():
                             db.execute("INSERT OR REPLACE INTO preferences VALUES('default_provider',?)",(provider_id,))
@@ -228,13 +241,15 @@ def create_app(store=None):
                         if 'values' in data:
                             confirmed, descriptions, parameters = card_confirmation(job['plan'] or {}, data['values'])
                             if job['status']=='needs_input' or not matches_card_values(confirmed, parameters):
-                                legacy_prompt = job['prompt']+'\n本次补充或修改：\n按卡片确认的尺寸重建：\n'+'\n'.join(descriptions)
-                                prompt = re.sub(r'^(?:\s*原需求\s*[：:]\s*)+', '原需求：', legacy_prompt)
+                                legacy_prompt = job['prompt']+MODIFICATION_SEPARATOR+CARD_REBUILD_HEADER+'\n'+'\n'.join(descriptions)
+                                prefixed_prompt = re.sub(r'^(?:\s*原需求\s*[：:]\s*)+', '原需求：', legacy_prompt)
+                                prompt = normalize_card_history(prefixed_prompt)
                                 request_id = 'dimensions-'+job['id']
-                                job_id = store.submitted_job(request_id, prompt, job['provider'], [], job['id'], False)
-                                # A retry can refer to a job accepted before leading prefixes were normalized.
-                                if not job_id and prompt != legacy_prompt:
-                                    job_id = store.submitted_job(request_id, legacy_prompt, job['provider'], [], job['id'], False)
+                                # Recover requests accepted before the prompt was normalized.
+                                for previous_prompt in dict.fromkeys((prompt, prefixed_prompt, legacy_prompt)):
+                                    job_id = store.submitted_job(request_id, previous_prompt, job['provider'], [], job['id'], False)
+                                    if job_id:
+                                        break
                                 if not job_id:
                                     job_id = store.submit(prompt, job['provider'], [], job['id'],
                                                           request_id=request_id, confirmed_values=confirmed,

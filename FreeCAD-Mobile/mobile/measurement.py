@@ -7,6 +7,11 @@ import re
 SOURCES = {'user', 'drawing', 'estimate', 'unknown'}
 ISSUE_KINDS = {'conflict', 'ambiguity', 'unsupported', 'advisory'}
 DEFAULT_QUESTION = '请补充零件的用途、外形尺寸和厚度，并说明孔径、孔位或配合尺寸；图片没有标注时请实测后提供。'
+REQUIRED_PARAMETERS_ISSUE = '请明确本零件建模必需的外形与结构参数。'
+MODIFICATION_SEPARATOR = '\n本次补充或修改：\n'
+CARD_REBUILD_HEADER = '按卡片确认的尺寸重建：'
+PREVIOUS_CARD_HEADER = '此前卡片确认的尺寸：'
+CARD_VALUE_LINE = re.compile(r'(.+?)：(.+)（(?:沿用用户提供值|沿用图纸标注|沿用估算值|采用估算参考值|用户调整值)）')
 
 def separate_issues(raw_issues, *, model_response):
     if not isinstance(raw_issues, list):
@@ -68,7 +73,7 @@ def review(plan, *, model_response=False):
         if required and (not value.strip() or source=='unknown'):
             missing.append(parameter)
     if not any(p['required'] for p in parameters):
-        issues=[*issues,'请明确本零件建模必需的外形与结构参数。']
+        issues=[*issues,REQUIRED_PARAMETERS_ISSUE]
     if model_response:
         notes = set(advisories) | {note.strip() for note in plan.get('assumptions', [])}
         questions = [question for question in questions if question not in notes]
@@ -83,6 +88,41 @@ def review(plan, *, model_response=False):
     return {'parameters': parameters, 'issues': issues, 'advisories': advisories, 'missing': missing,
             'questions': list(dict.fromkeys(questions))[:3],
             'ready': not (missing or issues or questions)}
+
+def review_generated_plan(plan):
+    """Reject incomplete model replies before applying the stored-plan review gate."""
+    if not isinstance(plan, dict):
+        raise ValueError('模型未返回完整的建模方案')
+    script = plan.get('script')
+    if not isinstance(script, str):
+        raise ValueError('模型未返回脚本字段')
+    if len(script) > 50000:
+        raise ValueError('建模脚本超过 50000 字符')
+    for key in ('questions', 'assumptions', 'dimensions'):
+        notes = plan.get(key, [])
+        if not isinstance(notes, list) or any(not isinstance(note, str) for note in notes):
+            raise ValueError('模型返回的说明字段格式错误')
+
+    measurement = plan.get('measurement')
+    if not isinstance(measurement, dict) or not isinstance(measurement.get('parameters'), list):
+        raise ValueError('模型未返回尺寸参数表')
+
+    questions = [q.strip() for q in plan.get('questions', []) if q.strip() != DEFAULT_QUESTION]
+    dimensions = review({**plan, 'questions': questions}, model_response=True)
+    if dimensions['ready']:
+        if not script.strip():
+            raise ValueError('尺寸已齐全，但模型返回的脚本为空。请生成完整建模脚本供整表确认')
+        return dimensions
+
+    generic = {DEFAULT_QUESTION, REQUIRED_PARAMETERS_ISSUE}
+    notes = generic | set(dimensions['advisories']) | {note.strip() for note in plan.get('assumptions', [])}
+    questions = [q for q in dimensions['questions'] if q not in notes]
+    issues = [issue for issue in dimensions['issues'] if issue not in generic]
+    if not (dimensions['missing'] or issues or questions):
+        raise ValueError('模型未返回可用的尺寸参数表或具体的补充问题')
+    dimensions['questions'] = (questions or issues or ['请提供'+p['name'] for p in dimensions['missing']])[:3]
+    return dimensions
+
 
 def dimension_value(value):
     """Compare scalar values independently of spacing and trailing zeroes."""
@@ -128,6 +168,24 @@ def card_confirmation(plan, values):
     return confirmed, descriptions, parameters
 
 
+def normalize_card_history(prompt):
+    original, *changes = prompt.split(MODIFICATION_SEPARATOR)
+    kept, newer_cards = [], []
+    for change in reversed(changes):
+        header, _, body = change.partition('\n')
+        rows = [CARD_VALUE_LINE.fullmatch(line) for line in body.splitlines()]
+        if header not in (CARD_REBUILD_HEADER, PREVIOUS_CARD_HEADER) or not rows or not all(rows):
+            kept.append(change)
+            continue
+        values = {(row[1], dimension_value(row[2])) for row in rows}
+        if any(values <= newer for newer in newer_cards):
+            continue
+        header = PREVIOUS_CARD_HEADER if newer_cards else CARD_REBUILD_HEADER
+        newer_cards.append(values)
+        kept.append(header+'\n'+body)
+    return MODIFICATION_SEPARATOR.join([original, *reversed(kept)])
+
+
 def approval_digest(plan, script):
     payload=[script, plan.get('measurement'),plan.get('assumptions',[]),plan.get('dimensions',[])]
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
@@ -135,13 +193,33 @@ def approval_digest(plan, script):
 def approved(plan, script):
     return bool(plan and plan.get('measurement_approval')==approval_digest(plan,script))
 
-def history_context(store, row):
-    history=[];parent=row.get('parent')
-    while parent and len(history)<8:
-        previous=store.job(parent);plan=previous.get('plan') or {}
-        history.append({'version':previous['version'],
-                        'reply':previous['prompt'].split('\n本次补充或修改：\n')[-1][-4000:],
-                        'measurement':plan.get('measurement'),'questions':plan.get('questions',[])})
-        parent=previous.get('parent')
-    return ('\n此前的尺寸记录与追问（当前用户回复优先，不要把估算当成实测）：\n'+
-            json.dumps(history[::-1],ensure_ascii=False)) if history else ''
+def generation_prompt(store, row):
+    prompt = normalize_card_history(row['prompt'])
+    compact = len(prompt) > 4000
+    if compact:
+        original, *changes = prompt.split(MODIFICATION_SEPARATOR)
+        if len(changes) > 2:
+            prompt = '早期修改已省略。\n' + MODIFICATION_SEPARATOR.join([original, *changes[-2:]])
+
+    history, parent = [], row.get('parent')
+    for _ in range(8):
+        if not parent:
+            break
+        previous = store.job(parent)
+        parent = previous.get('parent')
+        plan = previous.get('plan') or {}
+        measurement, questions = plan.get('measurement'), plan.get('questions', [])
+        context = {'version': previous['version'], 'measurement': measurement, 'questions': questions}
+        if compact:
+            if measurement or questions:
+                history.append(context)
+                break
+        else:
+            reply = previous['prompt'].split(MODIFICATION_SEPARATOR)[-1]
+            if reply.partition('\n')[0] not in (CARD_REBUILD_HEADER, PREVIOUS_CARD_HEADER):
+                context['reply'] = reply[-4000:]
+            history.append(context)
+    if history:
+        prompt += ('\n此前的尺寸记录与追问（当前用户回复优先，不要把估算当成实测）：\n'
+                   + json.dumps(history[::-1], ensure_ascii=False))
+    return prompt
