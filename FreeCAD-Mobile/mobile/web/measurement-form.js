@@ -1,4 +1,4 @@
-import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.7.0';
+import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.7.1';
 
 function sliderFor(text,referenceText){
   const current=readDimension(text);
@@ -21,7 +21,7 @@ function sliderFor(text,referenceText){
 
 export async function openMeasurementForm(host,job,apply){
   const entry=host.querySelector('[data-edit-measurements]');
-  const {mount}=await import('./vendor/iui.js?v=0.7.0');
+  const {mount}=await import('./vendor/iui.js?v=0.7.1');
   if(!entry?.isConnected||host.querySelector('.dimension-editor[open]'))return;
   const parameters=job.plan.measurement_review?.parameters||job.plan.measurement.parameters;
   const dialog=document.createElement('dialog');

@@ -4,7 +4,7 @@
 
 ## 部署
 
-app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.7.0` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
+app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.7.1` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
 
 ## 交互
 

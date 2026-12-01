@@ -1,6 +1,6 @@
 # 部署 FreeCAD 移动建模工作台
 
-工作台使用 `ghcr.io/gatanozoa/freecad-mobile:0.7.0`。同一镜像启动两个服务，`app` 提供网页，`orchestrator` 调用模型并将建模任务提交给 FreeCAD MCP。
+工作台使用 `ghcr.io/gatanozoa/freecad-mobile:0.7.1`。同一镜像启动两个服务，`app` 提供网页，`orchestrator` 调用模型并将建模任务提交给 FreeCAD MCP。
 
 1. [启动 CAD 服务](../cad/README.md)，在其管理页为工作台创建独立的 Agent 口令。
 2. 将 [compose.yml](compose.yml) 和 [.env.example](.env.example) 放入同一目录，运行 `cp .env.example .env`。
@@ -8,19 +8,25 @@
 4. 用下面的命令生成 Fernet 密钥，填入 `MASTER_KEY`。备份时同时保存密钥和 `mobile-data` 数据卷，恢复加密的模型配置需要两者。
 
 ```sh
-docker run --rm --entrypoint python ghcr.io/gatanozoa/freecad-mobile:0.7.0 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+docker run --rm --entrypoint python ghcr.io/gatanozoa/freecad-mobile:0.7.1 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 在 Compose 目录运行 `docker compose up -d`，然后打开 `PUBLIC_URL`（默认端口 `8089`）。以 admin 登录，在设置页填写兼容 Chat Completions 的模型地址、名称和 API Key。
 
-## 升级到 0.7.0
+## 升级到 0.7.1
 
-已有部署继续使用原项目名、`.env` 和 `mobile-data` 数据卷。将 `MOBILE_VERSION` 改为 `0.7.0`，再拉取镜像并重新创建两个移动端容器。
+已有部署继续使用原项目名、`.env` 和 `mobile-data` 数据卷。将 `MOBILE_VERSION` 改为 `0.7.1`，再拉取镜像并重新创建两个移动端容器。
 
 ```sh
 docker compose pull app orchestrator
 docker compose up -d app orchestrator
 ```
+
+从后台返回会话时，工作台会立即刷新任务状态。连续修改只保留开头的一处「原需求」前缀，重复的尺寸确认清单会合并。
+
+模型输出被截断或缺少可用方案时，后台会重试一次并记录每次响应的结束原因。确实需要测量时，会话仍会询问具体尺寸。
+
+「编辑模型服务」中的「高级生成设置」可调整输出上限与推理强度。输出上限默认为 32768 tokens。推理强度留空时由服务商决定，可填写服务商支持的值。
 
 ## 同时通过域名和局域网 IP 访问
 
