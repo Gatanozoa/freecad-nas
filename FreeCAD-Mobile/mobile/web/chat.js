@@ -42,7 +42,7 @@ const chatPositions = new Map();
 export function chatScreen({latest, recent, providers, isCurrent, remember, onSubmitted, api, post, toast, esc, options, stages, active, download}) {
   const host=document.querySelector('#main');
   let disposed=false,timer,uploading=false,sending=false,refreshing=false;
-  let signature='',thumbEpoch=0,initialized=!latest;
+  let signature='',thumbEpoch=0,initialized=!latest,refreshAfterResume=false;
   const scope=latest?.project || 'new';
   const draftKey='zaowu-chat-draft-'+scope;
   let draft={};try{draft=JSON.parse(localStorage.getItem(draftKey)||'{}')}catch{}
@@ -326,13 +326,31 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
       initialized=true;
       if(!pending)clearFeedback();
       controls();
-      if(latest&&active(latest))timer=setTimeout(refresh,2500);
+      if(latest&&active(latest)&&!document.hidden)timer=setTimeout(refresh,2500);
     }catch(error){
       if(!alive())return;
       if(error.connection){
         if(feedback.hidden)showFailure('暂时无法获取会话或任务状态。已有需求和任务已保留。');
       }else toast(error.message);
-    }finally{refreshing=false}
+    }finally{
+      refreshing=false;
+      if(refreshAfterResume){
+        refreshAfterResume=false;
+        refreshOnResume();
+      }
+    }
+  }
+  function refreshOnResume(){
+    if(!latest||document.hidden||!alive())return;
+    if(refreshing)refreshAfterResume=true;
+    else refresh();
+  }
+  function onVisibilityChange(){
+    if(document.hidden)clearTimeout(timer);
+    else refreshOnResume();
+  }
+  function onPageShow(event){
+    if(event.persisted)refreshOnResume();
   }
   async function jobAction(button,id,action){
     button.disabled=true;
@@ -347,8 +365,12 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   }
   updatePrompt();renderImages();controls();
   if(pending)showFailure('暂时无法确认消息是否送达。你的内容已保留。',retrySubmission);
+  document.addEventListener('visibilitychange',onVisibilityChange);
+  window.addEventListener('pageshow',onPageShow);
   refresh();
   return ()=>{
+    document.removeEventListener('visibilitychange',onVisibilityChange);
+    window.removeEventListener('pageshow',onPageShow);
     if(signature)chatPositions.set(scope,{expanded:new Set([...turns.querySelectorAll('[data-record][open]')].map(node=>node.dataset.record)),scrollTop:messages.scrollTop,atEnd:messages.scrollTop+messages.clientHeight>=messages.scrollHeight-24});
     host.querySelector('.dimension-editor[open]')?.close();
     closeEditor(false);viewport.dispose();disposed=true;clearTimeout(timer);++thumbEpoch;preview.dispose();

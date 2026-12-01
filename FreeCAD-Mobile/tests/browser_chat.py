@@ -247,8 +247,51 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
                                                {'name':'孔径','value':'6 mm','source':'user','required':True},
                                                {'name':'倒角','value':'0.5 mm','source':'estimate','required':False}],'issues':[]}}
             plan['measurement_review']=review(plan)
+            def suspend_chat(hidden):
+                page.evaluate('''hidden=>{
+                    Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }''',hidden)
+
+            # A queued conversation gets its latest position when it becomes visible.
+            store.update(third['id'],status='pending',stage='cad_queued',position=4)
+            expect(page.locator('.assistant-message').last).to_contain_text('前方 3 个任务',timeout=15000)
+            suspend_chat(True)
+            store.update(third['id'],position=2)
+            suspend_chat(False)
+            expect(page.locator('.assistant-message').last).to_contain_text('前方 1 个任务',timeout=3000)
+
+            store.update(third['id'],status='working',stage='generating',position=None)
+            expect(page.locator('.thinking')).to_contain_text('分析需求并生成脚本')
+            suspend_chat(True)
             store.update(third['id'],status='needs_confirmation',stage='dimensions_review',script=DEMO,plan=json.dumps(plan))
-            expect(page.locator('[data-edit-measurements]')).to_be_enabled(timeout=15000)
+            page.wait_for_timeout(2700)
+            expect(page.locator('.thinking')).to_contain_text('分析需求并生成脚本')
+            suspend_chat(False)
+            expect(page.locator('[data-edit-measurements]')).to_be_enabled(timeout=3000)
+
+            # A page restored from history fetches even when task polling has stopped.
+            # If that request is already in flight when visibility returns, also fetch after it settles.
+            project=third['project']
+            project_jobs=re.compile(r'/api/jobs\?project='+re.escape(project)+r'$')
+            stale=client.get('/api/jobs',params={'project':project}).json()
+            held_requests=[]
+            def hold_first_refresh(route):
+                if held_requests:
+                    route.continue_()
+                else:
+                    held_requests.append(route)
+            page.route(project_jobs,hold_first_refresh)
+            with page.expect_request(project_jobs,timeout=3000):
+                page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))")
+            suspend_chat(True)
+            plan['assumptions'].append('尺寸说明已同步')
+            store.update(third['id'],plan=json.dumps(plan))
+            suspend_chat(False)
+            held_requests[0].fulfill(json=stale)
+            expect(page.get_by_text('尺寸说明已同步',exact=True)).to_be_visible(timeout=3000)
+            page.unroute(project_jobs)
+            page.evaluate('delete document.hidden')
             expect(page.locator('.estimated')).to_contain_text('建议 / 估算')
             expect(page.get_by_text('中心孔贯通', exact=True)).to_be_visible()
             expect(page.locator('.thinking')).to_have_count(0)
