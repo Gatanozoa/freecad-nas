@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             assert not writes
             page.screenshot(path=str(screens/'measurement-input-mobile.png'))
             with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
-                form.get_by_role('button',name='确认尺寸并重建').click()
+                form.get_by_role('button',name='确认尺寸并建模').click()
             third=response.value.json()
             assert third['prompt'].startswith(second['prompt']+reply_separator+'按卡片确认的尺寸重建：\n')
             assert third['plan']['card_values']=={'孔径':'6.2 mm','倒角':'0.5 mm','板长':'60 mm','板宽':'30 mm','板厚':'8 mm'}
@@ -272,11 +272,11 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             expect(page.locator('.assistant-message').last).to_contain_text('前方 1 个任务',timeout=3000)
 
             store.update(third['id'],status='working',stage='generating',position=None)
-            expect(page.locator('.thinking')).to_contain_text('分析需求并生成脚本')
+            expect(page.locator('.thinking')).to_contain_text('正在分析需求')
             suspend_chat(True)
             store.update(third['id'],status='needs_confirmation',stage='dimensions_review',script=DEMO,plan=json.dumps(plan))
             page.wait_for_timeout(2700)
-            expect(page.locator('.thinking')).to_contain_text('分析需求并生成脚本')
+            expect(page.locator('.thinking')).to_contain_text('正在分析需求')
             suspend_chat(False)
             expect(page.locator('[data-edit-measurements]')).to_be_enabled(timeout=3000)
 
@@ -308,7 +308,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.screenshot(path=str(screens/'19-measurement-confirmation-mobile.png'),full_page=True)
             page.locator('[data-edit-measurements]').click()
             expect(form.get_by_role('slider',name='孔径')).to_have_value('6')
-            form.get_by_role('button',name='确认尺寸并重建').click()
+            form.get_by_role('button',name='确认尺寸并建模').click()
             expect(form).not_to_be_visible()
             expect(page.locator('.thinking')).to_be_visible()
             assert store.job(third['id'])['stage']=='dimensions_confirmed'
@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.locator('.task-record summary').click()
             expect(page.locator('.task-record li').last).to_contain_text('任务已取消')
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.7.1');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
+            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.8.0');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
             expect(page.locator('body')).not_to_have_class(__import__('re').compile('chat-viewport'))
             # The wrist-rest draft uses the target side height even when the keyboard's
             # existing front height is listed first as a separate reference.
@@ -440,6 +440,64 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             form.get_by_role('button',name='关闭').click()
             expect(form).not_to_be_visible()
             assert store.job(wrist['id'])['status']=='needs_confirmation'
+
+            page.goto(origin+'/#new')
+            write_prompt('我想做一个轴套，先比较一下结构方案。')
+            with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as sent:
+                page.locator('#generate').click()
+            discussion=sent.value.json()
+            store.update(discussion['id'],status='discussion',stage='discussion',plan=json.dumps({
+                'response_type':'discussion','reply':'需要从侧面装入就考虑开口套筒。可以从轴端装入时，整圈套筒更容易保持同轴。'
+            }))
+            expect(page.locator('.discussion-reply')).to_contain_text('开口套筒')
+            expect(page.locator('.measurement-card')).to_have_count(0)
+            expect(page.locator('.task-details')).to_have_count(0)
+            page.reload()
+            expect(page.locator('.discussion-reply')).to_contain_text('整圈套筒')
+            page.goto(origin+'/#library')
+            discussion_card=page.locator(f'.library-cards a[href="#job/{discussion["id"]}"]')
+            expect(discussion_card).to_contain_text('需求讨论')
+            discussion_card.click()
+            expect(page.locator('.discussion-reply')).to_contain_text('保持同轴')
+
+            write_prompt('可以从轴端装入，按整圈方案给一组尺寸。')
+            with page.expect_response(lambda r:r.url==origin+'/api/jobs' and r.request.method=='POST') as sent:
+                page.locator('#generate').click()
+            sleeve=sent.value.json()
+            assert sleeve['parent']==discussion['id']
+            sleeve_parameters=[
+                {'name':name,'value':value,'source':'estimate','required':True}
+                for name,value in [('主体横向尺寸','24 mm'),('轴向配合长度','30 mm'),
+                                   ('通过尺寸','12 mm'),('安装面倒角','1 mm')]
+            ]
+            sleeve_plan={'summary':'整圈轴套，内孔贯通',
+                         'measurement':{'parameters':sleeve_parameters,'issues':[]},
+                         'draft':{'shape':'cylinder','dimensions':{'diameter':'主体横向尺寸',
+                                                                   'height':'轴向配合长度','hole_diameter':'通过尺寸'}}}
+            store.update(sleeve['id'],status='needs_confirmation',stage='dimensions_review',plan=json.dumps(sleeve_plan))
+            page.locator('[data-edit-measurements]').click()
+            expect(form.locator('figcaption')).to_have_text('圆件草模 · 外形与轴孔')
+            canvas_before=form.locator('canvas').evaluate('(canvas)=>canvas.toDataURL()')
+            count_before=len(writes)
+            bore=form.get_by_role('slider',name='通过尺寸')
+            bore.scroll_into_view_if_needed()
+            bounds=bore.bounding_box()
+            x,y=bounds['x']+bounds['width']/2,bounds['y']+bounds['height']/2
+            page.mouse.move(x,y)
+            page.mouse.down()
+            page.mouse.move(x+bounds['width']*.08,y,steps=6)
+            page.mouse.up()
+            assert float(bore.input_value())>12
+            page.wait_for_function("(before)=>document.querySelector('.dimension-editor canvas').toDataURL()!==before",arg=canvas_before)
+            form.get_by_role('slider',name='安装面倒角').press('ArrowRight')
+            expect(form.locator('figcaption')).to_contain_text('圆件草模 · 外形与轴孔')
+            expect(form.locator('figcaption')).to_contain_text('安装面倒角')
+            assert len(writes)==count_before
+            form.locator('.dimension-fields').evaluate('(fields)=>fields.scrollTop=0')
+            form.screenshot(path=str(screens/'measurement-sleeve-preview-mobile.png'))
+            with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
+                form.get_by_role('button',name='确认尺寸并建模').click()
+            assert response.value.json()['stage']=='dimensions_confirmed'
             assert not errors,errors
             browser.close()
         print('PASS chat: home, upload, submit, live phases, draft preservation, true STL thumbnail, modal, projections, direct downloads and preview history, refresh, versions, questions, cancel, mobile/desktop, settings, conversation resume, timeline, offline and idempotent retry, separate mobile editing, message alignment, whole-row disclosure, live measurement drafts and confirmed rebuilds')

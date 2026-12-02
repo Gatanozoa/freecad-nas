@@ -27,7 +27,7 @@ export function connectionCard(target, message, retry) {
 
 const eventLabels = {
   pending: '任务已提交', demo: '固定零件测试已提交',
-  generating: '分析需求与尺寸', repairing: '修复建模脚本',
+  generating: '分析需求', repairing: '修订回复与方案', discussion: '已回复需求讨论',
   needs_input: '等待补充尺寸', dimensions_review: '生成尺寸确认清单',
   dimensions_confirmed: '用户确认尺寸', submitting: '提交给 FreeCAD',
   cad_queued: '进入 FreeCAD 队列', cad_unavailable: '等待 FreeCAD 执行端',

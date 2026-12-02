@@ -4,7 +4,7 @@ const lengthUnits={
 };
 
 export function readDimension(text){
-  const match=/^([Ø⌀ΦφRr±]?\s*)([+-]?(?:\d+(?:\.\d+)?|\.\d+))(\s*(?:mm|cm|m|in|inch|µm|μm|毫米|厘米|米|英寸|微米|°|度|%|个|件|处|孔|键)?)$/i.exec(text.trim());
+  const match=/^([Øø⌀∅ΦφRr±]?\s*)([+-]?(?:\d+(?:\.\d+)?|\.\d+))(\s*(?:mm|cm|m|in|inch|µm|μm|毫米|厘米|米|英寸|微米|°|度|%|个|件|处|孔|键)?)$/i.exec(text.trim());
   if(!match)return null;
   const [,prefix,number,suffix]=match;
   const value=Number(number);
@@ -15,27 +15,56 @@ export function readDimension(text){
 
 function inMillimeters(text){
   const dimension=readDimension(text);
-  return dimension?.scale?dimension.value*dimension.scale:0;
+  const scale=dimension?.scale??(dimension?.unit===''?1:0);
+  return dimension?dimension.value*scale:0;
+}
+
+function overallSize(text){
+  const dimensions=text.split(/\s*[×xX*]\s*/).map(readDimension);
+  if(dimensions.length!==3||!dimensions.every(d=>d&&(d.scale||!d.unit)))return [];
+  const trailingScale=dimensions[2].scale??1;
+  return dimensions.map(d=>d.value*(d.scale??trailingScale));
+}
+
+function inferShape(text){
+  if(/手托|腕托/.test(text))return 'wedge';
+  if(/球体|球形|圆球/.test(text))return 'sphere';
+  if(/圆柱|柱体|圆筒|套筒|轴套|衬套|管套|圆管|圆台|圆锥|圆盘|圆形板|圆环|垫圈|法兰|圆盖/.test(text))return 'cylinder';
+  if(/矩形板|方板|平板|板件|连接板|底板|长方体/.test(text))return 'box';
 }
 
 export function dimensionSketch(canvas,caption,parameters,values,job){
   const context=canvas.getContext('2d');
-  const description=[job.name,job.prompt,job.plan?.summary].join(' ');
-  const wrist=/手托|腕托/.test(description);
-  const plate=!wrist&&/矩形板|方板|平板|板件/.test(description);
+  const draft=job.plan?.draft;
+  const lastRequest=job.prompt?.split('\n本次补充或修改：\n').at(-1);
+  const descriptions=[job.plan?.summary,lastRequest,job.name];
+  const description=descriptions.join(' ');
+  const suppliedShape=['box','wedge','cylinder','sphere'].includes(draft?.shape)?draft.shape:null;
+  const knownShape=suppliedShape||descriptions.map(inferShape).find(Boolean);
   const names=parameters.map(p=>p.name.replace(/\s*[（(]可选[）)]\s*$/,'').trim());
-  const indexOf=pattern=>names.findIndex(name=>pattern.test(name));
-  const lengthIndex=indexOf(/^(?:(?:手托|腕托|板材|底板|板|零件|外形|整体|主体)?(?:总长|长度|长))$/);
-  const depthIndex=indexOf(/^(?:手托|腕托|底板|板材|板|零件|外形|整体|主体)?(?:总宽|宽度|宽|前后深度|深度|进深)$/);
+  const indexFor=(field,pattern)=>{
+    const mapped=parameters.findIndex(p=>p.name===draft?.dimensions?.[field]);
+    return mapped>=0?mapped:names.findIndex(name=>pattern.test(name));
+  };
+  const diameterIndex=indexFor('diameter',/^(?:套筒|轴套|衬套|圆柱|圆盘|圆环|圆管|球体|整体|零件|主体|外形|底面|底部|下端|大端)?(?:外径|直径|外半径|半径)$/);
+  const lengthIndex=indexFor('length',/^(?:手托|腕托|板材|底板|板|零件|外形|整体|主体)?(?:总长|长度|长)$/);
+  const depthIndex=indexFor('width',/^(?:手托|腕托|底板|板材|板|零件|外形|整体|主体)?(?:总宽|宽度|宽|前后深度|深度|进深)$/);
+  const axialHeight=/^(?:圆柱|套筒|圆盘|圆台|圆管|零件|主体|整体)?(?:轴向长度|轴长|总长|长度|长|总高|高度|高|总厚|厚度|厚)$/;
+  const heightIndex=indexFor('height',axialHeight);
+  const shape=knownShape||(diameterIndex>=0&&heightIndex>=0?'cylinder':'box');
+  const wrist=shape==='wedge';
   const frontIndex=wrist
-    ? indexOf(/(?:人体|手掌侧|手腕侧|用户侧).*高|^(?:手托|腕托)?(?:前侧|前端|近端|前).*高/)
-    : indexOf(/^(?:板材|底板|板|零件|主体)?(?:厚度|厚|高度)$/);
-  const backIndex=wrist?indexOf(/(?:靠近?键盘|键盘侧).*高|^(?:手托|腕托)?(?:后侧|后端|远端|后).*高/):frontIndex;
-  let holeIndex=indexOf(/^(?:中心|中央)(?:贯穿|通)?孔(?:直径|径)$/);
-  if(holeIndex<0&&/(?:中心|中央).{0,10}孔/.test(description))holeIndex=indexOf(/^孔径$|^通孔直径$/);
-  const represented=[lengthIndex,depthIndex,frontIndex,backIndex];
-  if(plate)represented.push(holeIndex);
+    ? indexFor('front_height',/(?:人体|手掌侧|手腕侧|用户侧).*高|^(?:手托|腕托)?(?:前侧|前端|近端|前).*高/)
+    : indexFor('height',/^(?:板材|底板|板|零件|整体|外形|主体)?(?:总厚|厚度|厚|总高|高度|高)$/);
+  const backIndex=wrist?indexFor('back_height',/(?:靠近?键盘|键盘侧).*高|^(?:手托|腕托)?(?:后侧|后端|远端|后).*高/):frontIndex;
+  const topIndex=indexFor('top_diameter',/^(?:顶面|顶部|顶端|上端|小端)(?:外径|直径|半径)$/);
+  let holeIndex=indexFor('hole_diameter',shape==='cylinder'
+    ? /^(?:内径|内孔(?:直径|径)|轴孔(?:直径|径)|(?:中心|中央)(?:贯穿|通)?孔(?:直径|径))$/
+    : /^(?:中心|中央)(?:贯穿|通)?孔(?:直径|径)$/);
+  if(holeIndex<0&&/(?:中心|中央).{0,10}孔/.test(description))holeIndex=names.findIndex(name=>/^(?:孔径|通孔直径)$/.test(name));
+  const overallIndex=names.findIndex(name=>/^(?:(?:零件|主体|整体|外形|板件|包络)?尺寸|长\s*[×x]\s*宽\s*[×x]\s*(?:高|厚))$/.test(name));
   const lengthAt=index=>inMillimeters(values[index]||'');
+  const diameterAt=index=>lengthAt(index)*(/半径/.test(names[index])||/^\s*r/i.test(values[index]||'')?2:1);
   let yaw=.48,zoom,focus=-1,pointerX,frame=0;
 
   function draw(){
@@ -56,64 +85,130 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     context.clearRect(0,0,width,height);
     context.lineJoin='round';
     context.lineWidth=1;
-    const length=lengthAt(lengthIndex),depth=lengthAt(depthIndex);
-    const front=lengthAt(frontIndex),back=lengthAt(backIndex);
-    if((plate||wrist)&&Math.min(length,depth,front,back)>0&&(focus<0||represented.includes(focus))){
-      drawSolid(width,height,length,depth,front,back);
-    }else{
+    const represented=drawModel(width,height);
+    if(!represented){
       const firstNumeric=values.findIndex(value=>readDimension(value));
       drawDimension(width,height,focus<0?Math.max(0,firstNumeric):focus);
+    }else if(focus>=0&&!represented.includes(focus)){
+      caption.textContent+=' · '+names[focus]+'在建模时体现';
     }
   }
 
-  function drawSolid(width,height,length,depth,front,back){
-    const cos=Math.cos(yaw),sin=Math.sin(yaw);
-    const diagonal=Math.hypot(length,depth);
-    const fit=Math.min(width*.88/diagonal,height*.78/(diagonal*.42+Math.max(front,back)));
+  function drawModel(width,height){
+    const diameter=diameterAt(diameterIndex);
+    if(shape==='sphere'&&diameter>0){
+      drawSphere(width,height,diameter);
+      caption.textContent='球体草模 · 外形';
+      return [diameterIndex];
+    }
+    const axialLength=lengthAt(heightIndex);
+    if(shape==='cylinder'&&diameter>0&&axialLength>0){
+      const top=readDimension(values[topIndex]||'')?diameterAt(topIndex):diameter;
+      const hole=diameterAt(holeIndex);
+      const fitsHole=hole>0&&hole<Math.min(diameter,top);
+      drawCylinder(width,height,diameter,top,axialLength,fitsHole?hole:0);
+      caption.textContent=hole&&!fitsHole?'圆件草模 · 内径超出外径':fitsHole?'圆件草模 · 外形与轴孔':'圆件草模 · 外形';
+      return [diameterIndex,heightIndex,topIndex,holeIndex];
+    }
+    const [overallLength,overallWidth,overallHeight]=overallSize(values[overallIndex]||'');
+    const length=lengthAt(lengthIndex)||overallLength;
+    const depth=lengthAt(depthIndex)||overallWidth;
+    const front=lengthAt(frontIndex)||(!wrist&&overallHeight);
+    const back=lengthAt(backIndex)||(!wrist&&overallHeight);
+    if(!(Math.min(length,depth,front,back)>0))return null;
+    const hole=shape==='box'?diameterAt(holeIndex):0;
+    const fitsHole=hole>0&&hole<Math.min(length,depth);
+    drawSolid(width,height,length,depth,front,back,fitsHole?hole:0);
+    if(wrist)caption.textContent=/手托|腕托/.test(description)?'手托草模 · 外形与斜面':'斜面草模 · 外形与斜面';
+    else if(shape==='box'&&knownShape)caption.textContent=hole&&!fitsHole?'板件草模 · 孔径超出板面':fitsHole?'板件草模 · 外形与中心孔':'板件草模 · 外形';
+    else caption.textContent='外包络草模 · 长宽高';
+    return [lengthIndex,depthIndex,frontIndex,backIndex,overallIndex,shape==='box'?holeIndex:-1];
+  }
+
+  function scaledToFit(fit){
     zoom??=fit*.82;
-    const scale=Math.min(zoom,fit);
-    const project=([x,y,z])=>[
+    return Math.min(zoom,fit);
+  }
+
+  function projection(width,height,span,z){
+    const cos=Math.cos(yaw),sin=Math.sin(yaw);
+    const scale=scaledToFit(Math.min(width*.88/span,height*.78/(span*.42+z)));
+    return ([x,y,heightAtPoint])=>[
       width/2+(x*cos-y*sin)*scale,
-      height/2+((x*sin+y*cos)*.42-(z-(front+back)/4)*.9)*scale
+      height/2+((x*sin+y*cos)*.42-(heightAtPoint-z/2)*.9)*scale
     ];
-    function face(vertices,fill,stroke){
-      context.beginPath();
-      vertices.forEach((vertex,i)=>{
-        const [x,y]=project(vertex);
-        if(i)context.lineTo(x,y);
-        else context.moveTo(x,y);
-      });
-      context.closePath();
-      context.fillStyle=fill;
-      context.fill();
+  }
+
+  function face(project,vertices,fill,stroke){
+    context.beginPath();
+    vertices.forEach((vertex,i)=>{
+      const [x,y]=project(vertex);
+      if(i)context.lineTo(x,y);
+      else context.moveTo(x,y);
+    });
+    context.closePath();
+    context.fillStyle=fill;
+    context.fill();
+    if(stroke){
       context.strokeStyle=stroke;
       context.stroke();
     }
+  }
+
+  function ring(diameter,z){
+    return Array.from({length:48},(_,i)=>{
+      const angle=i*Math.PI/24;
+      return [diameter/2*Math.cos(angle),diameter/2*Math.sin(angle),z];
+    });
+  }
+
+  function drawSolid(width,height,length,depth,front,back,hole){
+    const cos=Math.cos(yaw),sin=Math.sin(yaw);
+    const project=projection(width,height,Math.hypot(length,depth),Math.max(front,back));
     const top=[[-length/2,-depth/2,back],[length/2,-depth/2,back],
       [length/2,depth/2,front],[-length/2,depth/2,front]];
     for(const [first,last] of [[0,1],[1,2],[2,3],[3,0]]){
       const a=top[first],b=top[last];
       if((b[1]-a[1])*sin-(b[0]-a[0])*cos>0){
-        face([a,b,[b[0],b[1],0],[a[0],a[1],0]],first%2?'#825235':'#a06842','#d69867');
+        face(project,[a,b,[b[0],b[1],0],[a[0],a[1],0]],first%2?'#825235':'#a06842','#d69867');
       }
     }
-    face(top,'#d69a69','#ffc492');
-    const hole=plate?lengthAt(holeIndex):0;
-    const fitsHole=hole>0&&hole<Math.min(length,depth);
-    if(fitsHole){
-      const rim=Array.from({length:48},(_,i)=>{
-        const angle=i*Math.PI/24;
-        return [hole/2*Math.cos(angle),hole/2*Math.sin(angle),front];
-      });
-      face(rim,'#352724','#e4ae87');
+    face(project,top,'#d69a69','#ffc492');
+    if(hole)face(project,ring(hole,front),'#352724','#e4ae87');
+  }
+
+  function drawCylinder(width,height,diameter,topDiameter,length,hole){
+    const project=projection(width,height,Math.max(diameter,topDiameter),length);
+    const bottom=ring(diameter,0),top=ring(topDiameter,length);
+    for(let i=0;i<bottom.length;i++){
+      const angle=(i+.5)*Math.PI/24+yaw;
+      if(Math.sin(angle)<0)continue;
+      const next=(i+1)%bottom.length;
+      const light=37+8*Math.cos(angle);
+      face(project,[bottom[i],bottom[next],top[next],top[i]],'hsl(25 40% '+light+'%)');
     }
-    if(wrist)caption.textContent='手托草模 · 外形与斜面';
-    else if(hole&&!fitsHole)caption.textContent='板件草模 · 孔径超出板面';
-    else caption.textContent=fitsHole?'板件草模 · 外形与中心孔':'板件草模 · 外形';
+    face(project,top,'#d69a69','#ffc492');
+    if(hole)face(project,ring(hole,length),'#352724','#e4ae87');
+  }
+
+  function drawSphere(width,height,diameter){
+    const radius=diameter/2*scaledToFit(Math.min(width*.8,height*.83)/diameter);
+    const x=width/2,y=height/2;
+    const light=context.createRadialGradient(x-radius*.34,y-radius*.38,0,x,y,radius);
+    light.addColorStop(0,'#ffcc9d');
+    light.addColorStop(1,'#95603e');
+    context.beginPath();
+    context.arc(x,y,radius,0,Math.PI*2);
+    context.fillStyle=light;
+    context.fill();
   }
 
   function drawDimension(width,height,index){
-    const name=names[index],text=values[index];
+    const name=names[index],text=values[index]||'';
+    if(!name){
+      caption.textContent='补充尺寸后可预览草模';
+      return;
+    }
     const current=readDimension(text);
     const reference=readDimension(parameters[index].reference_value||parameters[index].value||'');
     caption.textContent='局部尺寸示意 · '+name;
@@ -149,7 +244,7 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
   }
   canvas.onpointerdown=event=>{
     pointerX=event.clientX;
-    canvas.setPointerCapture(event.pointerId);
+    canvas.setPointerCapture?.(event.pointerId);
   };
   canvas.onpointermove=event=>{
     if(pointerX==null)return;
@@ -158,14 +253,16 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     schedule();
   };
   canvas.onlostpointercapture=()=>{pointerX=null};
-  const resize=new ResizeObserver(()=>{
+  const resizeCanvas=()=>{
     zoom=undefined;
     schedule();
-  });
-  resize.observe(canvas);
+  };
+  const resize=typeof ResizeObserver==='function'?new ResizeObserver(resizeCanvas):null;
+  if(resize)resize.observe(canvas);
+  else window.addEventListener('resize',resizeCanvas);
   schedule();
   return {
     update(index){focus=index;schedule()},
-    dispose(){resize.disconnect();cancelAnimationFrame(frame)}
+    dispose(){resize?.disconnect();window.removeEventListener('resize',resizeCanvas);cancelAnimationFrame(frame)}
   };
 }

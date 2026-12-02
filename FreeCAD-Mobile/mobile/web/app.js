@@ -1,12 +1,12 @@
-import {viewportReport} from './viewport.js?v=0.7.1';
-import {chatScreen, loadThumbnail} from './chat.js?v=0.7.1';
-import {providerScreen} from './provider-ui.js?v=0.7.1';
-import {createPreview,modelDownloadButtons} from './preview.js?v=0.7.1';
-import {connectionCard, taskRecord} from './chat-ui.js?v=0.7.1';
+import {viewportReport} from './viewport.js?v=0.8.0';
+import {chatScreen, loadThumbnail} from './chat.js?v=0.8.0';
+import {providerScreen} from './provider-ui.js?v=0.8.0';
+import {createPreview,modelDownloadButtons} from './preview.js?v=0.8.0';
+import {connectionCard, taskRecord} from './chat-ui.js?v=0.8.0';
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={jobs:[],providers:[],poll:null,search:'',filter:'all'};
-const labels={pending:'等待处理',working:'进行中',cancelling:'正在停止',review:'已完成',confirmed:'已完成',needs_confirmation:'待确认尺寸',needs_input:'待补充',failed:'未完成',cancelled:'已取消',interrupted:'已中断'};
-const stages={dimensions_review:'等待尺寸确认',dimensions_confirmed:'尺寸已确认，准备建模',pending:'等待分析',demo:'固定零件测试',generating:'分析需求并生成脚本',repairing:'正在修复脚本（第 1 次）',submitting:'提交到 FreeCAD',cad_queued:'等待 FreeCAD 建模',cad_unavailable:'FreeCAD 执行端暂不可用',building:'FreeCAD 正在建模',archiving:'保存模型并准备预览',review:'模型已就绪',confirmed:'模型已就绪',needs_input:'需要你补充信息',failed:'本次生成未完成',cancelled:'任务已取消'};
+const labels={pending:'等待处理',working:'进行中',cancelling:'正在停止',discussion:'需求讨论',review:'已完成',confirmed:'已完成',needs_confirmation:'待确认尺寸',needs_input:'待补充',failed:'未完成',cancelled:'已取消',interrupted:'已中断'};
+const stages={dimensions_review:'等待尺寸确认',dimensions_confirmed:'尺寸已确认，准备建模',pending:'等待分析',demo:'固定零件测试',generating:'正在分析需求',repairing:'正在修订回复与方案',submitting:'提交到 FreeCAD',cad_queued:'等待 FreeCAD 建模',cad_unavailable:'FreeCAD 执行端暂不可用',building:'FreeCAD 正在建模',archiving:'保存模型并准备预览',review:'模型已就绪',confirmed:'模型已就绪',needs_input:'需要你补充信息',failed:'本次生成未完成',cancelled:'任务已取消'};
 const active=j=>['pending','working','cancelling'].includes(j.status);
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(state.toast);state.toast=setTimeout(()=>$('#toast').hidden=true,6000)}
 async function api(path,options={}){
@@ -179,9 +179,9 @@ async function library(isCurrent){
 }
 function cards(){
   const filtered=state.jobs.filter(libraryMatch);
-  $('#model-list').innerHTML=filtered.length?`<div class="cards library-cards">${filtered.map(j=>`<a class="card" href="#detail/${j.id}">
+  $('#model-list').innerHTML=filtered.length?`<div class="cards library-cards">${filtered.map(j=>`<a class="card" href="#${j.status==='discussion'?'job':'detail'}/${j.id}">
     <div class="card-preview" ${j.archived?`data-library-thumb="${j.id}"`:''}>${j.images.length?`<img src="/api/uploads/${j.images[0]}" alt="">`:'<div class="block" aria-hidden="true"></div>'}</div>
-    <div class="card-body"><h3>${esc(j.name)}</h3><p class="muted">第 ${j.version} 版${j.report?.dimensions?' · '+esc(j.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm':''}</p>${pill(j)}</div>
+    <div class="card-body"><h3>${esc(j.name)}</h3>${j.status==='discussion'?'':`<p class="muted">第 ${j.version} 版${j.report?.dimensions?' · '+esc(j.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm':''}</p>`}${pill(j)}</div>
     </a>`).join('')}</div><p class="field-note library-note">同一项目的多个版本集中在项目内。</p>`
     :`<div class="empty"><h2>${state.jobs.length?'没有符合条件的模型':'模型库为空'}</h2>${state.jobs.length?'':'<a class="text-link" href="#new">新建对话</a>'}</div>`;
   watchLibraryThumbnails();
@@ -205,7 +205,9 @@ function watchLibraryThumbnails(){
 }
 async function detail(id,isCurrent){
   let job=await api('jobs/'+encodeURIComponent(id));
-  const versions=(await api('jobs?project='+encodeURIComponent(job.project))).reverse();
+  if(!isCurrent())return;
+  if(job.status==='discussion'){location.replace('#job/'+job.id);return}
+  const versions=(await api('jobs?project='+encodeURIComponent(job.project))).filter(version=>version.status!=='discussion').reverse();
   if(!isCurrent())return;
   $('#main').innerHTML=`<div class="page-head detail-heading"><h1>任务详情</h1><a class="text-link" href="#library">返回模型库</a></div>
     <div id="detail-state" class="detail-state"></div>
@@ -223,6 +225,7 @@ async function detail(id,isCurrent){
 
   function update(next){
     if(!isCurrent())return;
+    if(next.status==='discussion'){location.replace('#job/'+next.id);return}
     const open=[...$('#task-panel').querySelectorAll('details')].map(node=>node.open);
     job=next;
     const status=`${labels[job.status]} · 第 ${job.version} 版`;
@@ -338,7 +341,7 @@ async function settings(isCurrent=()=>location.hash==='#settings'){
     <details class="settings-disclosure" id="settings-connection"><summary>连接与存储</summary><div class="settings-body">
       <p class="muted" id="cad-status">FreeCAD 连接尚未测试</p><button id="test-cad">检查 FreeCAD</button>
       <p class="muted">已归档模型约 ${(storage.bytes/1024/1024).toFixed(2)} MB。成功版本保留到手动删除。</p>
-      <p class="muted" id="client-version">客户端 0.7.1 · 服务端 ${esc(state.serverVersion||'未知')}</p>
+      <p class="muted" id="client-version">客户端 0.8.0 · 服务端 ${esc(state.serverVersion||'未知')}</p>
       <button id="refresh-interface">检查更新并刷新界面</button><details><summary>键盘与窗口诊断</summary><pre id="viewport-report">${esc(viewportReport())}</pre></details>
     </div></details>
     <details class="settings-disclosure" id="settings-password"><summary>修改密码</summary><div class="settings-body">

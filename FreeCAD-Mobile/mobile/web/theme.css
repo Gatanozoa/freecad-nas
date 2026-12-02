@@ -83,6 +83,8 @@ nav a[aria-current="page"]{font-weight:700}
 .user-message p,.pending-message{font-size:14px;line-height:1.6;white-space:pre-wrap}
 .chat-turn{margin-bottom:20px}
 .assistant-message,#chat-feedback .connection-card{max-width:96%;margin-inline-end:auto}
+.discussion-reply{max-width:62ch;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.proposal-summary{white-space:pre-wrap;overflow-wrap:anywhere}
 .thinking{gap:8px}
 .thinking strong{min-width:0}
 .cancel-task{border:0;border-radius:6px;padding:0 6px;min-height:44px;color:#ff9693;background:transparent;font-size:13px;font-weight:500;white-space:nowrap;flex:none}

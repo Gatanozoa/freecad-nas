@@ -1,8 +1,8 @@
-import {openMeasurementForm} from './measurement-form.js?v=0.7.1';
-import {measurementCard} from './measurement-ui.js?v=0.7.1';
-import {trackChatViewport} from './viewport.js?v=0.7.1';
-import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.7.1';
-import {createPreview} from './preview.js?v=0.7.1';
+import {openMeasurementForm} from './measurement-form.js?v=0.8.0';
+import {measurementCard} from './measurement-ui.js?v=0.8.0';
+import {trackChatViewport} from './viewport.js?v=0.8.0';
+import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.8.0';
+import {createPreview} from './preview.js?v=0.8.0';
 // Conversation state is reconstructed from saved project versions, not browser-only messages.
 const thumbnailCache=new Map(); // In-memory only; private model images never enter persistent caches.
 export async function loadThumbnail(job,target,current){
@@ -10,7 +10,7 @@ export async function loadThumbnail(job,target,current){
   try{
     let url=thumbnailCache.get(job.id);
     if(!url){
-      const {mountViewer}=await import('./viewer.js?v=0.7.1');
+      const {mountViewer}=await import('./viewer.js?v=0.8.0');
       if(!current())return;
       const staging=document.createElement('div');
       staging.className='thumbnail-stage';
@@ -56,7 +56,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
     <div class="composer-dock"><form id="create-form" class="composer">
       <div id="images" class="images" hidden></div>
       <label class="sr-only" for="prompt">描述结构与尺寸</label>
-      <textarea id="prompt" maxlength="12000" rows="2" placeholder="描述结构与尺寸，或添加参考图…">${esc(draft.prompt||'')}</textarea>
+      <textarea id="prompt" maxlength="12000" rows="2" placeholder="说说你的想法，或添加参考图…">${esc(draft.prompt||'')}</textarea>
       <button type="button" id="edit-prompt" class="composer-prompt-trigger" aria-label="编辑建模需求" aria-haspopup="dialog"><span></span></button>
       <div class="composer-tools"><button type="button" id="attach" class="icon-button" aria-label="添加文件或图片" title="添加 JPG、PNG 或 WebP 参考图">${icon('attach')}</button>
         <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
@@ -67,7 +67,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   <div id="keyboard-editor" class="keyboard-editor" role="dialog" aria-modal="true" aria-label="编辑建模需求" hidden>
     <div class="keyboard-entry">
       <button type="button" id="close-keyboard" aria-label="收起输入栏" title="收起输入栏">${icon('expand')}</button>
-      <textarea id="keyboard-prompt" rows="1" maxlength="12000" aria-label="描述结构与尺寸" placeholder="描述结构与尺寸…"></textarea>
+      <textarea id="keyboard-prompt" rows="1" maxlength="12000" aria-label="输入想法或问题" placeholder="输入想法或问题…"></textarea>
       <button type="button" class="primary send-button" id="keyboard-send" aria-label="发送建模需求" title="发送">${icon('send')}</button>
     </div>
   </div>`;
@@ -245,7 +245,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   function submit(demo){
     if(!alive()||!initialized||pending||sending||uploading||(latest&&active(latest)))return;
     const text=$('#prompt').value.trim(),provider=$('#provider').value;
-    if(!demo&&!text)return toast('请描述结构、尺寸或修改要求');
+    if(!demo&&!text)return toast('请输入你的想法或问题');
     if(!demo&&!provider)return toast('请到设置中添加模型，然后在下拉框中选择');
     const history=latest?.prompt?.replace(/^(?:\s*原需求\s*[：:]\s*)+/,'')??'';
     const prompt=demo
@@ -269,6 +269,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
       <span class="model-thumbnail" data-thumb="${job.id}"><span>加载中</span></span>
       <span class="model-caption"><strong>模型已生成 · 第 ${job.version} 版</strong>
       <span class="preview-link">${job.report?.dimensions?esc(job.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm · ':''}查看与下载</span></span></button>`;
+    if(job.status==='discussion')return `<p class="discussion-reply">${esc(job.plan?.reply||'')}</p>`;
     if(['needs_input','needs_confirmation'].includes(job.status))return measurementCard(job,esc,job.id===latest?.id);
     return `<p>${job.status==='cancelled'?'任务已取消。':job.status==='interrupted'?'任务已中断，请重新发送需求。':'本次生成未完成，可以修改需求后重试。'}</p>${job.error?`<details><summary>查看错误原因</summary><pre>${esc(job.error)}</pre></details>`:''}`;
   }
@@ -301,7 +302,13 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
         }
         const previous = chatPositions.get(scope);
         const firstRender = turns.childElementCount===0;
-        turns.innerHTML=jobs.length?jobs.map(j=>`<article class="chat-turn"><div class="user-message"><p>${esc(userText(j))}</p>${j.images.length?`<div class="message-images">${j.images.map((img,i)=>`<a href="/api/uploads/${img}" target="_blank" rel="noopener"><img src="/api/uploads/${img}" alt="参考图 ${i+1}"></a>`).join('')}</div>`:''}</div><div class="assistant-message">${active(j)?response(j):''}${taskRecord(j,{esc,active},expanded.has(j.id))}${active(j)?'':response(j)}<a class="task-details" href="#detail/${j.id}">任务详情 · 查看版本</a></div></article>`).join(''):'<div class="chat-empty"><h2>今天想做什么零件？</h2></div>';
+        turns.innerHTML=jobs.length?jobs.map(job=>{
+          const reply=response(job);
+          const assistant=job.status==='discussion'?reply:`
+            ${active(job)?reply:''}${taskRecord(job,{esc,active},expanded.has(job.id))}${active(job)?'':reply}
+            <a class="task-details" href="#detail/${job.id}">任务详情 · 查看版本</a>`;
+          return `<article class="chat-turn"><div class="user-message"><p>${esc(userText(job))}</p>${job.images.length?`<div class="message-images">${job.images.map((img,i)=>`<a href="/api/uploads/${img}" target="_blank" rel="noopener"><img src="/api/uploads/${img}" alt="参考图 ${i+1}"></a>`).join('')}</div>`:''}</div><div class="assistant-message">${assistant}</div></article>`;
+        }).join(''):'<div class="chat-empty"><h2>今天想做什么零件？</h2></div>';
         const editMeasurements=turns.querySelector('[data-edit-measurements]');
         if(editMeasurements)editMeasurements.onclick=async()=>{
           const job=latest;
@@ -324,8 +331,10 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
         if(firstRender&&previous&&!previous.atEnd)messages.scrollTop=previous.scrollTop;
         else if(nearBottom&&jobs.length)scrollToEnd();
       }
-      const sidebar=host.querySelector('.chat-sidebar');sidebar.hidden=!latest;
-      if(latest){sidebar.innerHTML=`<h2>本次建模</h2><span class="pill">第 ${latest.version} 版 · ${esc(stages[latest.stage]||latest.status)}</span>${latest.report?.dimensions?`<div class="panel"><h3>实际尺寸</h3><p class="muted">${esc(latest.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))} mm</p></div>`:''}${latest.archived?'<button class="primary" id="sidebar-preview">打开三维预览</button>':''}<a class="text-link" href="#detail/${latest.id}">查看任务详情 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>`;sidebar.querySelector('#sidebar-preview')?.addEventListener('click',()=>preview.open(latest))}
+      const sidebar=host.querySelector('.chat-sidebar');
+      const model=latest?.status==='discussion'?jobs.filter(job=>job.archived).at(-1):latest;
+      sidebar.hidden=!model;
+      if(model){sidebar.innerHTML=`<h2>本次建模</h2><span class="pill">第 ${model.version} 版 · ${esc(stages[model.stage]||model.status)}</span>${model.report?.dimensions?`<div class="panel"><h3>实际尺寸</h3><p class="muted">${esc(model.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))} mm</p></div>`:''}${model.archived?'<button class="primary" id="sidebar-preview">打开三维预览</button>':''}<a class="text-link" href="#detail/${model.id}">查看任务详情 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>`;sidebar.querySelector('#sidebar-preview')?.addEventListener('click',()=>preview.open(model))}
       initialized=true;
       if(!pending)clearFeedback();
       controls();

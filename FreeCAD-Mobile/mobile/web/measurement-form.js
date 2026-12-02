@@ -1,4 +1,4 @@
-import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.7.1';
+import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.8.0';
 
 function sliderFor(text,referenceText){
   const current=readDimension(text);
@@ -21,7 +21,7 @@ function sliderFor(text,referenceText){
 
 export async function openMeasurementForm(host,job,apply){
   const entry=host.querySelector('[data-edit-measurements]');
-  const {mount}=await import('./vendor/iui.js?v=0.7.1');
+  const {mount}=await import('./vendor/iui.js?v=0.8.0');
   if(!entry?.isConnected||host.querySelector('.dimension-editor[open]'))return;
   const parameters=job.plan.measurement_review?.parameters||job.plan.measurement.parameters;
   const dialog=document.createElement('dialog');
@@ -31,7 +31,7 @@ export async function openMeasurementForm(host,job,apply){
     <header><h2 id="dimension-title">调整尺寸</h2><button type="button">关闭</button></header>
     <figure><canvas role="img" aria-labelledby="draft-caption"></canvas><figcaption id="draft-caption"></figcaption></figure>
     <div class="dimension-fields"></div>
-    <footer><span role="status"></span><button type="button" class="primary">确认尺寸并重建</button></footer>
+    <footer><span role="status"></span><button type="button" class="primary">确认尺寸并建模</button></footer>
   `;
   host.append(dialog);
   const initialState={};

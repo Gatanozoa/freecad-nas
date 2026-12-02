@@ -126,11 +126,11 @@ def review_generated_plan(plan):
 
 def dimension_value(value):
     """Compare scalar values independently of spacing and trailing zeroes."""
-    match = re.fullmatch(r'([Ø⌀ΦφRr±]?)\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([^\s\d]*)', value)
+    match = re.fullmatch(r'([Øø⌀∅ΦφRr±]?)\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([^\s\d]*)', value)
     if not match:
         return value
     prefix, number, unit = match.groups()
-    if prefix in ('Ø', '⌀', 'Φ', 'φ'):
+    if prefix in ('Ø', 'ø', '⌀', '∅', 'Φ', 'φ'):
         prefix = 'Ø'
     units = {'毫米': 'mm', '厘米': 'cm', '米': 'm', '英寸': 'in', 'inch': 'in', '微米': 'μm', 'µm': 'μm', '度': '°'}
     return prefix.lower(), Decimal(number), units.get(unit.lower(), unit.lower())
@@ -202,24 +202,30 @@ def generation_prompt(store, row):
             prompt = '早期修改已省略。\n' + MODIFICATION_SEPARATOR.join([original, *changes[-2:]])
 
     history, parent = [], row.get('parent')
-    for _ in range(8):
+    have_measurements = False
+    for index in range(8):
         if not parent:
             break
         previous = store.job(parent)
         parent = previous.get('parent')
         plan = previous.get('plan') or {}
         measurement, questions = plan.get('measurement'), plan.get('questions', [])
-        context = {'version': previous['version'], 'measurement': measurement, 'questions': questions}
-        if compact:
-            if measurement or questions:
-                history.append(context)
-                break
-        else:
+        context = {'version': previous['version']}
+        if not compact or (not have_measurements and (measurement or questions)):
+            context.update(measurement=measurement, questions=questions)
+            have_measurements = have_measurements or bool(measurement or questions)
+        if not compact:
             reply = previous['prompt'].split(MODIFICATION_SEPARATOR)[-1]
             if reply.partition('\n')[0] not in (CARD_REBUILD_HEADER, PREVIOUS_CARD_HEADER):
-                context['reply'] = reply[-4000:]
+                context['user_message'] = reply[-4000:]
+        reply = plan.get('reply')
+        if isinstance(reply, str) and (not compact or index < 2):
+            context['assistant_reply'] = reply[:2000]
+        if len(context) > 1:
             history.append(context)
+        if compact and index >= 1 and have_measurements:
+            break
     if history:
-        prompt += ('\n此前的尺寸记录与追问（当前用户回复优先，不要把估算当成实测）：\n'
+        prompt += ('\n此前的对话回复与尺寸记录（以最新用户消息为准）：\n'
                    + json.dumps(history[::-1], ensure_ascii=False))
     return prompt

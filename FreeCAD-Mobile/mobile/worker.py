@@ -11,9 +11,9 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mobile.store import Store
-from mobile.provider import generate, ModelOutputError
+from mobile.provider import generate, ModelOutputError, review_response
 from mobile.script_contract import prepare_script
-from mobile.measurement import review, review_generated_plan, approved, approval_digest, generation_prompt, matches_card_values
+from mobile.measurement import review, approved, approval_digest, generation_prompt, matches_card_values
 
 DEMO='''import FreeCAD as App
 import Part
@@ -156,7 +156,6 @@ async def process(store,job_id):
             await archive(store,job_id); return
         config=json.loads(store.cipher.decrypt(_config(store,job_id).encode()))
         parent_job=store.job(row['parent']) if row['parent'] else None
-        base=parent_job['script'] if parent_job else None
         prompt=generation_prompt(store,row)
         approval=row.get('plan') or {}
         resume_measurements=row['stage']=='dimensions_confirmed' and approved(approval,row['script'])
@@ -169,11 +168,13 @@ async def process(store,job_id):
                 prompt+='\n沿用原方案中的这些建模假设：\n'+json.dumps(assumptions,ensure_ascii=False)
         if resume_measurements:
             prompt+='\n用户已确认的本次尺寸（自动修复不得变更）：\n'+json.dumps(approval.get('measurement'),ensure_ascii=False)
-        inherited_images=[]
-        parent=row
-        while parent.get('parent') and not inherited_images:
-            parent=store.job(parent['parent']); inherited_images=parent['images']
-        images=['data:image/jpeg;base64,'+base64.b64encode((store.root/'uploads'/name).read_bytes()).decode() for name in (row['images'] or inherited_images)]
+        base, image_names = None, row['images']
+        parent = parent_job
+        while parent and (not base or not image_names):
+            base = base or parent['script']
+            image_names = image_names or parent['images']
+            parent = store.job(parent['parent']) if parent['parent'] and (not base or not image_names) else None
+        images=['data:image/jpeg;base64,'+base64.b64encode((store.root/'uploads'/name).read_bytes()).decode() for name in image_names]
         if images and not config.get('vision'):
             raise ValueError('本次修改沿用了参考图，请使用已启用图片输入的模型配置')
         usage=row['usage']; feedback=None
@@ -189,14 +190,21 @@ async def process(store,job_id):
                 try:
                     plan,used=await interruptible(store,job_id,generate(config,prompt,images,base,feedback))
                     usage.append({'finish_reason':None, **(used or {})})
-                    dimensions=review_generated_plan(plan)
+                    dimensions=review_response(plan)
+                    if dimensions is None and (card_values or confirmed_plan):
+                        raise ValueError('尺寸已经确认，请返回采用确认值的建模方案')
                 except (ValueError,KeyError,TypeError) as exc:
                     if isinstance(exc, ModelOutputError):
                         usage.append(exc.usage)
                     store.update(job_id,usage=json.dumps(usage))
                     if attempt: raise
-                    feedback='上次建模方案校验未通过。请精简说明，按约定返回完整 JSON 对象。'+store.safe_error(exc)
+                    feedback='上次回复校验未通过。请精简说明，按约定返回完整 JSON 对象。'+store.safe_error(exc)
                     continue
+                if dimensions is None:
+                    reply = {'response_type':'discussion','reply':plan['reply'].strip()}
+                    store.update(job_id,plan=json.dumps(reply,ensure_ascii=False),script='',usage=json.dumps(usage),
+                                 status='discussion',stage='discussion',error=None)
+                    return
                 for key in ('measurement_approval','measurement_confirmed_at'):
                     plan.pop(key,None)
             if row['stage']!='demo':

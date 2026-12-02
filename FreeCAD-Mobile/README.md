@@ -4,7 +4,7 @@
 
 ## 部署
 
-app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.7.1` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
+app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.8.0` 镜像，支持 Linux amd64。按[部署指南](../deploy/mobile/README.md)配置 FreeCAD MCP 地址、Agent 口令及用于加密模型配置的 Fernet 密钥，再启动工作台。
 
 ## 交互
 
@@ -20,7 +20,9 @@ app 和 orchestrator 共用 `ghcr.io/gatanozoa/freecad-mobile:0.7.1` 镜像，�
 
 ## 尺寸确认与界面诊断
 
-模型根据照片和文字整理尺寸、单位、数据来源和参考值。打开「预览与确认尺寸」即可拖动滑块。轨道标出参考值和当前值，手托和矩形板可实时预览草模，其余尺寸显示局部示意。点击「确认尺寸并重建」后，工作台按确认的尺寸提交 FreeCAD。生成的完整模型在会话中查看。
+可以先在会话里讨论用途、结构和取舍。方案明确后，助手会根据照片和文字整理建议尺寸、单位和来源，发出尺寸确认卡。
+
+打开「预览与确认尺寸」即可拖动滑块。轨道标出参考值和当前值。板件、斜面手托、圆盘、套筒和球体的草模能随对应尺寸更新，信息有限时可预览外包络或局部尺寸。点击「确认尺寸并建模」后，工作台按确认的尺寸提交 FreeCAD，完整模型可在会话中查看。
 
 在设置的「连接与存储」中可查看客户端和服务端版本，或检查界面更新。移动键盘遮挡输入栏时，可在会话页复现后打开「键盘与窗口诊断」查看窗口变化记录。
 

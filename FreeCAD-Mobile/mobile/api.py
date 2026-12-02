@@ -194,10 +194,15 @@ def create_app(store=None):
                             ids=[r[0] for r in db.execute('SELECT j.id FROM jobs j JOIN projects p ON j.project=p.id WHERE p.deleted=0 AND j.project=? ORDER BY j.version', (project,))]
                         elif request.query_params.get('view') == 'projects':
                             ids = [r[0] for r in db.execute('''
-                                SELECT id FROM (
-                                    SELECT j.id,j.created,row_number() OVER(PARTITION BY j.project ORDER BY j.version DESC) AS rank
+                                WITH latest AS (
+                                    SELECT j.id,j.project,j.status,j.created,
+                                           row_number() OVER(PARTITION BY j.project ORDER BY j.version DESC) AS rank
                                     FROM jobs j JOIN projects p ON p.id=j.project WHERE p.deleted=0
-                                ) WHERE rank=1 ORDER BY created DESC
+                                )
+                                SELECT CASE WHEN latest.status='discussion' THEN COALESCE((
+                                    SELECT id FROM jobs WHERE project=latest.project AND archived=1 ORDER BY version DESC LIMIT 1
+                                ),latest.id) ELSE latest.id END
+                                FROM latest WHERE rank=1 ORDER BY created DESC
                             ''')]
                         else:
                             ids=[r[0] for r in db.execute('SELECT j.id FROM jobs j JOIN projects p ON j.project=p.id WHERE p.deleted=0 ORDER BY j.created DESC LIMIT 300')]

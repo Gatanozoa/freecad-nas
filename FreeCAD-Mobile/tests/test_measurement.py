@@ -24,6 +24,65 @@ class MeasurementTests(unittest.TestCase):
             cad.assert_not_awaited()
         return self.store.job(job['id'])
 
+    def test_discussion_informs_the_proposal_and_card_confirmation_starts_cad(self):
+        advice='平放可以用带孔底板，侧装需要折角。零件打算固定在哪个面？'
+        proposal={**self.measurement_plan(worker.DEMO),'response_type':'dimensions'}
+        replies=iter([{'response_type':'discussion','reply':advice}, proposal])
+        requests=[]
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(200,json={'choices':[{
+                'finish_reason':'stop','message':{'content':json.dumps(next(replies))}
+            }]})
+
+        real_client=httpx.AsyncClient
+        def client(**kwargs):
+            return real_client(transport=httpx.MockTransport(respond),**kwargs)
+
+        provider=self.provider()
+        first=self.job(prompt='我想做一个小支架，有什么结构可以选？',provider=provider,demo=False)
+        with patch('mobile.provider.httpx.AsyncClient',client), \
+             patch('mobile.worker.execute',AsyncMock(return_value={'ok':True})) as execute, \
+             patch('mobile.worker.archive',AsyncMock()):
+            asyncio.run(worker.process(self.store,first['id']))
+            response=self.client.get('/api/jobs/'+first['id']).json()
+            self.assertEqual(response['status'],'discussion')
+            self.assertEqual(response['plan'],{'response_type':'discussion','reply':advice})
+            self.assertEqual(response['script'],'')
+            execute.assert_not_awaited()
+            self.assertEqual(self.client.post('/api/jobs/'+first['id']+'/confirm-dimensions',json={}).status_code,400)
+
+            second=self.job(prompt='在桌面平放就行，按 60 × 30 × 5 mm 的带孔板做。',provider=provider,
+                            demo=False,parent=first['id'])
+            asyncio.run(worker.process(self.store,second['id']))
+            self.assertIn(advice,requests[1]['messages'][-1]['content'])
+            ready=self.store.job(second['id'])
+            self.assertEqual(ready['status'],'needs_confirmation')
+            self.assertTrue(ready['plan']['measurement']['parameters'])
+            execute.assert_not_awaited()
+
+            self.assertEqual(self.client.post('/api/jobs/'+second['id']+'/confirm-dimensions',json={}).status_code,200)
+            asyncio.run(worker.process(self.store,second['id']))
+            execute.assert_awaited_once()
+            self.assertEqual(len(requests),2)
+
+    def test_discussion_preserves_existing_model_and_script_context(self):
+        base=self.job()
+        self.store.update(base['id'],status='review',stage='review',archived=1,script=worker.DEMO)
+        discussion=self.run_plan({'response_type':'discussion','reply':'这个孔是给 M6 螺栓穿过的。'},parent=base['id'])
+        project=self.client.get('/api/jobs?view=projects').json()
+        self.assertEqual([j['id'] for j in project],[base['id']])
+        revision=self.job(prompt='还是用原来的模型，把孔改为 8 mm。',provider=discussion['provider'],
+                          demo=False,parent=discussion['id'])
+        model=AsyncMock(return_value=(self.measurement_plan(worker.DEMO),{}))
+        with patch('mobile.worker.generate',model), patch('mobile.worker.execute',AsyncMock()) as execute:
+            asyncio.run(worker.process(self.store,revision['id']))
+            execute.assert_not_awaited()
+        self.assertEqual(model.call_args.args[3],worker.DEMO)
+        self.assertIn('M6 螺栓',model.call_args.args[1])
+        self.assertEqual(self.store.job(revision['id'])['status'],'needs_confirmation')
+
     def test_rebuild_from_card_requires_matching_generated_values(self):
         for generated in ('6.20毫米','7 mm'):
             plan=self.measurement_plan(worker.DEMO)
