@@ -137,7 +137,8 @@ class Store:
             row = db.execute('SELECT id FROM jobs WHERE request_id=?', (key,)).fetchone()
         return row['id'] if row else None
 
-    def submit(self, prompt, provider, images, parent=None, demo=False, request_id=None, *, confirmed_values=None, parent_revision=None):
+    def submit(self, prompt, provider, images, parent=None, demo=False, request_id=None, *,
+               confirmed_values=None, parent_revision=None, prepared_plan=None):
         job_id = str(uuid.uuid4())
         idem = self.request_key(request_id or job_id, prompt, provider, images, parent, demo)
         config = self.provider(provider, True) if not demo else {}
@@ -166,13 +167,19 @@ class Store:
             snapshot = self.cipher.encrypt(json.dumps(config).encode()).decode()
             now = time.time()
             stage = 'demo' if demo else 'pending'
-            plan = None
+            plan, script = None, None
             if confirmed_values is not None:
                 stage = 'dimensions_confirmed'
-                plan = json.dumps({'card_values': confirmed_values}, ensure_ascii=False)
-            db.execute('''INSERT INTO jobs(id,project,version,parent,provider,prompt,images,status,stage,created,updated,request_id,config,plan)
-                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?)''',
-                (job_id,project,version,parent,provider,prompt,json.dumps(images),stage,now,now,idem,snapshot,plan))
+                if prepared_plan is None:
+                    plan = json.dumps({'card_values': confirmed_values}, ensure_ascii=False)
+                else:
+                    accepted = {key: value for key, value in prepared_plan.items() if key != 'script'}
+                    accepted['measurement_confirmed_at'] = now
+                    plan = json.dumps(accepted, ensure_ascii=False)
+                    script = prepared_plan['script']
+            db.execute('''INSERT INTO jobs(id,project,version,parent,provider,prompt,images,status,stage,created,updated,request_id,config,plan,script)
+                VALUES(?,?,?,?,?,?,?,'pending',?,?,?,?,?,?,?)''',
+                (job_id,project,version,parent,provider,prompt,json.dumps(images),stage,now,now,idem,snapshot,plan,script))
         return job_id
 
     def safe_error(self, message):

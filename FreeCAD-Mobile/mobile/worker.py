@@ -161,9 +161,13 @@ async def process(store,job_id):
         resume_measurements=row['stage']=='dimensions_confirmed' and approved(approval,row['script'])
         confirmed_plan=approval if resume_measurements else None
         card_values=approval.get('card_values')
+        parent_plan=(parent_job or {}).get('plan') or {}
+        geometry=(confirmed_plan or parent_plan).get('geometry')
+        if geometry is not None:
+            prompt+='\n此前的几何结构方案，以本轮明确要求和确认尺寸为准：\n'+json.dumps(geometry,ensure_ascii=False)
         if card_values:
             prompt+='\n本次卡片已确认的尺寸。保留参数名称、数值、单位及上文尺寸来源：\n'+json.dumps(card_values,ensure_ascii=False)
-            assumptions=(parent_job['plan'] or {}).get('assumptions', [])
+            assumptions=parent_plan.get('assumptions', [])
             if assumptions:
                 prompt+='\n沿用原方案中的这些建模假设：\n'+json.dumps(assumptions,ensure_ascii=False)
         if resume_measurements:
@@ -220,9 +224,11 @@ async def process(store,job_id):
                     # Repairs must preserve the specification used for the first approved attempt.
                     same_spec=confirmed_plan is not None and all(
                         plan.get(field, [])==confirmed_plan.get(field, [])
-                        for field in ('measurement', 'assumptions', 'dimensions')
+                        for field in ('measurement', 'assumptions', 'dimensions', 'geometry')
                     )
-                    card_matches=confirmed_plan is None and card_values and matches_card_values(card_values, dimensions['parameters'])
+                    card_matches=(confirmed_plan is None and card_values
+                                  and matches_card_values(card_values, dimensions['parameters'])
+                                  and (geometry is None or plan.get('geometry') == geometry))
                     if not (already_approved or same_spec or card_matches):
                         store.update(job_id,plan=json.dumps({k:v for k,v in plan.items() if k!='script'},ensure_ascii=False),script=plan['script'],usage=json.dumps(usage),status='needs_confirmation',stage='dimensions_review')
                         return

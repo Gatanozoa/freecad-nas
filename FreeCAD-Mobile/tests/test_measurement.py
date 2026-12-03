@@ -7,7 +7,8 @@ from unittest.mock import patch,AsyncMock
 import httpx
 import test_mobile
 from mobile import worker
-from mobile.measurement import CARD_REBUILD_HEADER, DEFAULT_QUESTION, MODIFICATION_SEPARATOR, review, approval_digest
+from mobile.measurement import CARD_REBUILD_HEADER, DEFAULT_QUESTION, MODIFICATION_SEPARATOR, review, approval_digest, approved
+from mobile.script_contract import prepare_script
 
 class MeasurementTests(unittest.TestCase):
     setUp=test_mobile.MobileTests.setUp
@@ -107,6 +108,74 @@ class MeasurementTests(unittest.TestCase):
             else:
                 execute.assert_not_awaited()
                 self.assertEqual(self.store.job(child['id'])['status'],'needs_confirmation')
+
+    def test_geometry_card_rebuilds_from_reviewed_structure_and_slider_values(self):
+        plan = {
+            'response_type': 'dimensions',
+            'summary': '带中心通孔的阶梯轴',
+            'measurement': {'parameters': [
+                {'name': '基段长', 'value': '12 mm', 'source': 'user'},
+                {'name': '轴端长', 'value': '2 cm', 'source': 'estimate'},
+                {'name': '孔径', 'value': 'Ø4 mm', 'source': 'drawing'},
+            ]},
+            'geometry': {
+                'add': [
+                    {'shape': 'cylinder', 'size': [16, '基段长']},
+                    {'shape': 'cylinder', 'size': [10, '轴端长'], 'at': [0, 0, '基段长']},
+                ],
+                'cut': [{'shape': 'cylinder', 'size': ['孔径', ['+', '基段长', '轴端长']]}],
+            },
+        }
+        row = self.run_plan(plan)
+        self.assertEqual(row['status'], 'needs_confirmation')
+        self.assertIn('Part.makeCylinder(2.0, 32.0)', row['script'])
+        url = f"/api/jobs/{row['id']}/confirm-dimensions"
+        values = {'基段长': '14 mm', '轴端长': '2 cm', '孔径': 'Ø4 mm'}
+        payload = {'values': values, 'revision': row['updated']}
+        self.assertEqual(self.client.post(url, json={**payload, 'revision': 0}).status_code, 400)
+        invalid = self.client.post(url, json={**payload, 'values': {**values, '基段长': '0 mm'}})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(self.store.job(row['id'])['status'], 'needs_confirmation')
+
+        response = self.client.post(url, json=payload)
+        self.assertEqual(response.status_code, 202, response.text)
+        child = response.json()
+        self.assertEqual(child['id'], self.client.post(url, json=payload).json()['id'])
+        self.assertEqual(child['stage'], 'dimensions_confirmed')
+        self.assertEqual(child['plan']['geometry'], plan['geometry'])
+        self.assertEqual([p['source'] for p in child['plan']['measurement']['parameters']],
+                         ['user', 'estimate', 'drawing'])
+        self.assertIn('Part.makeCylinder(2.0, 34.0)', child['script'])
+        self.assertIn('translate(App.Vector(0.0, 0.0, 14.0))', child['script'])
+        self.assertTrue(approved(child['plan'], child['script']))
+        geometry_changed = copy.deepcopy(child['plan'])
+        geometry_changed['geometry']['cut'].clear()
+        self.assertFalse(approved(geometry_changed, child['script']))
+
+        with patch('mobile.worker.generate', AsyncMock()) as model, \
+             patch('mobile.worker.execute', AsyncMock(return_value={'ok': True})) as execute, \
+             patch('mobile.worker.archive', AsyncMock()):
+            asyncio.run(worker.process(self.store, child['id']))
+        model.assert_not_awaited()
+        execute.assert_awaited_once()
+        self.assertEqual(execute.call_args.args[2], prepare_script(child['script']))
+
+    def test_geometry_with_only_a_reference_value_stays_in_needs_input(self):
+        plan = {
+            'measurement': {'parameters': [
+                {'name': '孔径', 'value': '', 'reference_value': '6 mm', 'source': 'unknown'},
+            ]},
+            'geometry': {
+                'add': [{'shape': 'box', 'size': [60, 30, 5]}],
+                'cut': [{'shape': 'cylinder', 'size': ['孔径', 5]}],
+            },
+        }
+        row = self.run_plan(plan)
+        self.assertEqual(row['status'], 'needs_input')
+        self.assertEqual(row['script'], '')
+        self.assertEqual(row['plan']['geometry'], plan['geometry'])
+        self.assertEqual(row['plan']['measurement_review']['missing'][0]['name'], '孔径')
+        self.assertEqual(self.client.post(f"/api/jobs/{row['id']}/confirm-dimensions", json={}).status_code, 400)
 
     def test_rebuild_normalizes_legacy_prefix_and_recovers_pre_upgrade_requests(self):
         for previously_submitted in (False, True):

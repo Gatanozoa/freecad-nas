@@ -19,7 +19,7 @@ from mobile.store import Store, password_ok, password_hash
 from mobile.provider import probe, normalize_base_url
 from mobile import __version__
 from mobile.measurement import (CARD_REBUILD_HEADER, MODIFICATION_SEPARATOR, approval_digest, card_confirmation,
-                                matches_card_values, normalize_card_history, review)
+                                matches_card_values, normalize_card_history, rebuild_geometry_plan, review)
 
 FILES = {'model.FCStd','model.step','model.stl','report.json','source.py'}
 
@@ -256,9 +256,13 @@ def create_app(store=None):
                                     if job_id:
                                         break
                                 if not job_id:
+                                    prepared = None
+                                    if job['status']=='needs_confirmation' and job['plan'].get('geometry') is not None:
+                                        prepared = rebuild_geometry_plan(job['plan'], confirmed)
                                     job_id = store.submit(prompt, job['provider'], [], job['id'],
                                                           request_id=request_id, confirmed_values=confirmed,
-                                                          parent_revision=revision if revision is not None else job['updated'])
+                                                          parent_revision=revision if revision is not None else job['updated'],
+                                                          prepared_plan=prepared)
                                 return JSONResponse(store.job(job_id), 202)
                         with store.db() as db:
                             db.execute('BEGIN IMMEDIATE')

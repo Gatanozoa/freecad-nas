@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.locator('.task-record summary').click()
             expect(page.locator('.task-record li').last).to_contain_text('任务已取消')
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.8.0');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
+            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.8.1');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
             expect(page.locator('body')).not_to_have_class(__import__('re').compile('chat-viewport'))
             # The wrist-rest draft uses the target side height even when the keyboard's
             # existing front height is listed first as a separate reference.
@@ -498,6 +498,63 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
                 form.get_by_role('button',name='确认尺寸并建模').click()
             assert response.value.json()['stage']=='dimensions_confirmed'
+
+            flange=client.post('/api/jobs',json={
+                'prompt':('按参考图建模，与其匹配的螺丝参数是：螺纹外径23mm，螺距2mm。\n'
+                          '零件为贯通孔，开孔23mm是指内螺纹大径。底部法兰外径36mm，厚度4mm。'
+                          '4个凸耳，按图片推测尺寸，均布，凸耳外缘与底部法兰平齐，外边缘为弧面。零件总高为15mm'),
+                'provider':provider,
+            }).json()
+            flange_parameters=[
+                {'name':name,'value':value,'source':source,'required':True}
+                for name,value,source in [
+                    ('总高','15 mm','user'),('底部法兰外径','36 mm','user'),
+                    ('底部法兰厚度','4 mm','user'),('主筒外径','30 mm','estimate'),
+                    ('内螺纹大径','23 mm','user'),('内螺纹小径','21 mm','estimate'),
+                    ('螺距','2 mm','user'),('凸耳宽度','8 mm','estimate'),
+                    ('凸耳顶面高度','11 mm','estimate'),
+                ]
+            ]
+            # These saved card names were produced before flange draft mappings existed.
+            flange_plan={'summary':'带内螺纹的法兰和四个弧边凸耳',
+                         'measurement':{'parameters':flange_parameters,'issues':[]}}
+            store.update(flange['id'],status='needs_confirmation',stage='dimensions_review',plan=json.dumps(flange_plan))
+            page.set_viewport_size({'width':975,'height':899})
+            page.goto(origin+'/#job/'+flange['id'])
+            page.locator('[data-edit-measurements]').click()
+            caption=form.locator('figcaption')
+            expect(caption).to_have_text('法兰草模 · 主筒与 4 个凸耳 · 内螺纹按大径示意')
+            count_before=len(writes)
+            for name in ('底部法兰外径','底部法兰厚度','主筒外径','内螺纹大径','凸耳宽度','凸耳顶面高度'):
+                before=form.locator('canvas').evaluate('(canvas)=>canvas.toDataURL()')
+                slider=form.get_by_role('slider',name=name)
+                slider.press('ArrowRight')
+                page.wait_for_function("(before)=>document.querySelector('.dimension-editor canvas').toDataURL()!==before",arg=before)
+                expect(caption).to_contain_text('主筒与 4 个凸耳')
+            form.get_by_role('slider',name='螺距').press('ArrowRight')
+            expect(caption).to_contain_text('主筒与 4 个凸耳')
+            expect(caption).to_contain_text('螺距在建模时体现')
+            form.locator('.dimension-fields').evaluate('(fields)=>fields.scrollTop=0')
+            form.screenshot(path=str(screens/'measurement-flange-preview.png'))
+            assert len(writes)==count_before
+            form.get_by_role('button',name='关闭').click()
+            assert store.job(flange['id'])['status']=='needs_confirmation'
+
+            flange_parameters[1]['name']='底盘直径'
+            flange_parameters[3]['name']='上段直径'
+            flange_parameters.append({'name':'耳片数量','value':'4 个','source':'user','required':True})
+            flange_plan['draft']={'shape':'flange','dimensions':{
+                'flange_diameter':'底盘直径','body_diameter':'上段直径','total_height':'总高',
+                'flange_thickness':'底部法兰厚度','thread_major_diameter':'内螺纹大径',
+                'lug_count':'耳片数量','lug_width':'凸耳宽度','lug_top_height':'凸耳顶面高度',
+            }}
+            store.update(flange['id'],plan=json.dumps(flange_plan))
+            page.reload()
+            page.locator('[data-edit-measurements]').click()
+            expect(caption).to_contain_text('主筒与 4 个凸耳')
+            form.get_by_role('slider',name='耳片数量').press('ArrowRight')
+            expect(caption).to_contain_text('主筒与 5 个凸耳')
+            assert len(writes)==count_before
             assert not errors,errors
             browser.close()
         print('PASS chat: home, upload, submit, live phases, draft preservation, true STL thumbnail, modal, projections, direct downloads and preview history, refresh, versions, questions, cancel, mobile/desktop, settings, conversation resume, timeline, offline and idempotent retry, separate mobile editing, message alignment, whole-row disclosure, live measurement drafts and confirmed rebuilds')

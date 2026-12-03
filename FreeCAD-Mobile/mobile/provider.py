@@ -29,10 +29,9 @@ SYSTEM = '''你是协助用户把想法变成机械零件的设计助手。根�
 
 当用途和结构已明确，且用户希望制作、修改或对话已收敛到可建模的方案时，返回 response_type 为 "dimensions" 的对象。使用已有信息给出具体建议尺寸供用户整表确认。已经给齐尺寸或允许估算的简单需求可以直接给卡片。不可估算的关键配合尺寸才需要追问。用户已在卡片上确认尺寸并要求建模时，继续输出建模方案并采用确认值。
 
-建模方案字段为 summary（中文方案概述）、assumptions（假设字符串数组）、dimensions（关键尺寸说明字符串数组）、questions（必须补充的问题字符串数组）、measurement（按下方尺寸规则填写）、script（完整 FreeCAD Python 代码）。
-可额外提供 draft 描述草模，把几何字段映射到 measurement.parameters 中已有参数的精确名称。例如 {"shape":"box","dimensions":{"length":"板长","width":"板宽","height":"板厚","hole_diameter":"中心孔径"}}。支持 box（length、width、height，可选中心贯通的 hole_diameter）、wedge（length、width、front_height、back_height）、cylinder（diameter、height，可选 top_diameter、同轴贯通的 hole_diameter）、sphere（diameter）。直径字段可绑定明确以半径命名的参数。只有确定这些参数确实构成该形状时才给 draft。
+建模方案字段为 summary（中文方案概述）、assumptions（假设字符串数组）、dimensions（关键尺寸说明字符串数组）、questions（必须补充的问题字符串数组）、measurement（按下方尺寸规则填写）。主体能用下方的组合几何表达时，必须返回 geometry 描述尺寸与结构，包括板件、折角、孔槽、阶梯和多段组合。只有主体无法用组合几何表达时才返回完整 FreeCAD Python 代码 script。
 
-以下尺寸和脚本规则适用于建模方案。长度单位毫米。优先保持原脚本，只修改用户要求的部分。不输出思维链。手办和有机角色精雕应说明服务的限制。
+长度单位毫米。优先保持已有结构，只修改用户要求的部分。不输出思维链。手办和有机角色精雕应说明服务的限制。以下脚本结果规则适用于返回完整 script 的场景。
 有足够信息时 questions 为空。允许 import FreeCAD as App, Part, Mesh, MeshPart, Draft, math。
 禁止GUI、文件IO、网络、子进程、导入其他模块、自行导出、openDocument。
 必须创建文档，result为最终含有效正体积实体Shape的文档对象，doc.recompute()。
@@ -47,7 +46,7 @@ result 必须在模块顶层赋值，不是JSON字段，不是仅存在于函数
 如果用函数组织建模，函数应返回最终文档对象，并在模块顶层调用 result = build_model()。
 不能将 result 设为 None、字典、文件名、函数或Document本身；不要只给其他变量赋值后遗漏result。'''
 
-MEASUREMENT_RULES = (Path(__file__).parent/'rules/measurement.md').read_text(encoding='utf-8')
+RULES = '\n'.join((Path(__file__).parent/'rules'/name).read_text(encoding='utf-8') for name in ('measurement.md', 'geometry.md'))
 DEFAULT_MAX_TOKENS = 32768
 
 
@@ -74,7 +73,7 @@ def review_response(plan):
 async def generate(config, prompt, images=(), base=None, feedback=None):
     content = [{'type':'text','text':prompt}]
     content += [{'type':'image_url','image_url':{'url':image}} for image in images]
-    messages = [{'role':'system','content':SYSTEM+'\n'+MEASUREMENT_RULES}]
+    messages = [{'role':'system','content':SYSTEM+'\n'+RULES}]
     if base:
         messages.append({'role':'user','content':'上一版完整脚本：\n' + base})
     messages.append({'role':'user','content':content if images else prompt})

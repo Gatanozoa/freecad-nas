@@ -1,3 +1,5 @@
+import {geometrySketch} from './geometry-sketch.js?v=0.8.1';
+
 const lengthUnits={
   mm:1, 毫米:1, cm:10, 厘米:10, m:1000, 米:1000,
   in:25.4, inch:25.4, 英寸:25.4, 'µm':.001, 'μm':.001, 微米:.001
@@ -35,11 +37,13 @@ function inferShape(text){
 
 export function dimensionSketch(canvas,caption,parameters,values,job){
   const context=canvas.getContext('2d');
+  const geometry=job.plan?.geometry;
+  const geometryView=geometry?geometrySketch(geometry,parameters,values,readDimension):null;
   const draft=job.plan?.draft;
   const lastRequest=job.prompt?.split('\n本次补充或修改：\n').at(-1);
   const descriptions=[job.plan?.summary,lastRequest,job.name];
   const description=descriptions.join(' ');
-  const suppliedShape=['box','wedge','cylinder','sphere'].includes(draft?.shape)?draft.shape:null;
+  const suppliedShape=['box','wedge','cylinder','sphere','flange'].includes(draft?.shape)?draft.shape:null;
   const knownShape=suppliedShape||descriptions.map(inferShape).find(Boolean);
   const names=parameters.map(p=>p.name.replace(/\s*[（(]可选[）)]\s*$/,'').trim());
   const indexFor=(field,pattern)=>{
@@ -51,14 +55,29 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
   const depthIndex=indexFor('width',/^(?:手托|腕托|底板|板材|板|零件|外形|整体|主体)?(?:总宽|宽度|宽|前后深度|深度|进深)$/);
   const axialHeight=/^(?:圆柱|套筒|圆盘|圆台|圆管|零件|主体|整体)?(?:轴向长度|轴长|总长|长度|长|总高|高度|高|总厚|厚度|厚)$/;
   const heightIndex=indexFor('height',axialHeight);
-  const shape=knownShape||(diameterIndex>=0&&heightIndex>=0?'cylinder':'box');
+  const flange={
+    diameter:indexFor('flange_diameter',/^(?:底部|底面|底座|下部|基座)?法兰(?:盘)?(?:最大)?(?:外径|直径|外半径|半径)$/),
+    thickness:indexFor('flange_thickness',/^(?:底部|底面|底座|下部|基座)?法兰(?:盘)?(?:厚度|厚|高度|高)$/),
+    body:indexFor('body_diameter',/^(?:主筒|主圆筒|主圆柱|主体|筒身|筒体|圆筒|凸台)(?:最大)?(?:外径|直径|外半径|半径)$/),
+    height:indexFor('total_height',/^(?:零件|整体|总体|外形)?(?:总高度|总高|高度)$/),
+    thread:indexFor('thread_major_diameter',/^(?:内螺纹|螺纹孔|螺纹)(?:大径|公称直径)$/),
+    lugCount:indexFor('lug_count',/^(?:凸耳|耳片)(?:数量|个数|数)$/),
+    lugWidth:indexFor('lug_width',/^(?:凸耳|耳片)(?:周向|切向)?(?:宽度|宽)$/),
+    lugTop:indexFor('lug_top_height',/^(?:凸耳|耳片)(?:顶面|顶部|顶端|顶)(?:高度|高)$/)
+  };
+  // Previously saved cards may describe the steps of a flange without a draft mapping.
+  const hasFlange=[flange.diameter,flange.thickness,flange.body,flange.height].every(index=>index>=0);
+  const useFlange=hasFlange&&(!suppliedShape||suppliedShape==='cylinder');
+  const shape=useFlange?'flange':knownShape||(diameterIndex>=0&&heightIndex>=0?'cylinder':'box');
+  const namedLugs=description.match(/(\d{1,2}|[一二两三四五六七八九十])\s*(?:个|处)\s*(?:凸耳|耳片)/)?.[1];
+  const namedLugCount=namedLugs==='两'?2:Number(namedLugs)||'一二三四五六七八九十'.indexOf(namedLugs)+1;
   const wrist=shape==='wedge';
   const frontIndex=wrist
     ? indexFor('front_height',/(?:人体|手掌侧|手腕侧|用户侧).*高|^(?:手托|腕托)?(?:前侧|前端|近端|前).*高/)
     : indexFor('height',/^(?:板材|底板|板|零件|整体|外形|主体)?(?:总厚|厚度|厚|总高|高度|高)$/);
   const backIndex=wrist?indexFor('back_height',/(?:靠近?键盘|键盘侧).*高|^(?:手托|腕托)?(?:后侧|后端|远端|后).*高/):frontIndex;
   const topIndex=indexFor('top_diameter',/^(?:顶面|顶部|顶端|上端|小端)(?:外径|直径|半径)$/);
-  let holeIndex=indexFor('hole_diameter',shape==='cylinder'
+  let holeIndex=indexFor('hole_diameter',['cylinder','flange'].includes(shape)
     ? /^(?:内径|内孔(?:直径|径)|轴孔(?:直径|径)|(?:中心|中央)(?:贯穿|通)?孔(?:直径|径))$/
     : /^(?:中心|中央)(?:贯穿|通)?孔(?:直径|径)$/);
   if(holeIndex<0&&/(?:中心|中央).{0,10}孔/.test(description))holeIndex=names.findIndex(name=>/^(?:孔径|通孔直径)$/.test(name));
@@ -85,6 +104,22 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     context.clearRect(0,0,width,height);
     context.lineJoin='round';
     context.lineWidth=1;
+    if(geometryView){
+      let preview;
+      try{
+        preview=geometryView.draw(context,width,height,yaw);
+      }catch(error){
+        if(!(error instanceof RangeError))throw error;
+      }
+      if(!preview?.painted){
+        caption.textContent='当前尺寸组合无法预览';
+        return;
+      }
+      const details=geometry.details?.length?' · 完整建模时补做'+geometry.details.join('、'):'';
+      const adjustment=focus>=0&&!preview.used.includes(focus)?' · '+names[focus]+'在建模时体现':'';
+      caption.textContent='结构草模'+details+adjustment;
+      return;
+    }
     const represented=drawModel(width,height);
     if(!represented){
       const firstNumeric=values.findIndex(value=>readDimension(value));
@@ -95,6 +130,10 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
   }
 
   function drawModel(width,height){
+    if(shape==='flange'){
+      const represented=drawFlange(width,height);
+      if(represented)return represented;
+    }
     const diameter=diameterAt(diameterIndex);
     if(shape==='sphere'&&diameter>0){
       drawSphere(width,height,diameter);
@@ -106,7 +145,8 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
       const top=readDimension(values[topIndex]||'')?diameterAt(topIndex):diameter;
       const hole=diameterAt(holeIndex);
       const fitsHole=hole>0&&hole<Math.min(diameter,top);
-      drawCylinder(width,height,diameter,top,axialLength,fitsHole?hole:0);
+      const project=projection(width,height,Math.max(diameter,top),axialLength);
+      drawRound(project,diameter,top,0,axialLength,fitsHole?hole:0);
       caption.textContent=hole&&!fitsHole?'圆件草模 · 内径超出外径':fitsHole?'圆件草模 · 外形与轴孔':'圆件草模 · 外形';
       return [diameterIndex,heightIndex,topIndex,holeIndex];
     }
@@ -177,18 +217,72 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     if(hole)face(project,ring(hole,front),'#352724','#e4ae87');
   }
 
-  function drawCylinder(width,height,diameter,topDiameter,length,hole){
-    const project=projection(width,height,Math.max(diameter,topDiameter),length);
-    const bottom=ring(diameter,0),top=ring(topDiameter,length);
+  function drawWalls(project,bottom,top){
+    const cos=Math.cos(yaw),sin=Math.sin(yaw);
     for(let i=0;i<bottom.length;i++){
-      const angle=(i+.5)*Math.PI/24+yaw;
-      if(Math.sin(angle)<0)continue;
       const next=(i+1)%bottom.length;
-      const light=37+8*Math.cos(angle);
+      const dx=bottom[next][0]-bottom[i][0],dy=bottom[next][1]-bottom[i][1];
+      if(dy*sin-dx*cos<=0)continue;
+      const light=37+8*(dy*cos+dx*sin)/Math.hypot(dx,dy);
       face(project,[bottom[i],bottom[next],top[next],top[i]],'hsl(25 40% '+light+'%)');
     }
+  }
+
+  function drawRound(project,diameter,topDiameter,bottomZ,topZ,hole){
+    const bottom=ring(diameter,bottomZ),top=ring(topDiameter,topZ);
+    drawWalls(project,bottom,top);
     face(project,top,'#d69a69','#ffc492');
-    if(hole)face(project,ring(hole,length),'#352724','#e4ae87');
+    if(hole)face(project,ring(hole,topZ),'#352724','#e4ae87');
+  }
+
+  function drawFlange(width,height){
+    const baseDiameter=diameterAt(flange.diameter),baseZ=lengthAt(flange.thickness);
+    if(!(baseDiameter>0&&baseZ>0))return null;
+    const bodyDiameter=diameterAt(flange.body),topZ=lengthAt(flange.height);
+    const threadDiameter=diameterAt(flange.thread);
+    const boreIndex=threadDiameter>0?flange.thread:holeIndex;
+    const bore=diameterAt(boreIndex);
+    const hasBody=bodyDiameter>0&&topZ>baseZ;
+    const fitsBore=bore>0&&bore<Math.min(baseDiameter,hasBody?bodyDiameter:baseDiameter);
+    const project=projection(width,height,Math.max(baseDiameter,bodyDiameter),Math.max(baseZ,topZ));
+    drawRound(project,baseDiameter,baseDiameter,0,baseZ,fitsBore?bore:0);
+
+    const lugCount=flange.lugCount>=0?readDimension(values[flange.lugCount]||'')?.value:namedLugCount;
+    const halfWidth=lengthAt(flange.lugWidth)/2,lugZ=lengthAt(flange.lugTop);
+    const baseRadius=baseDiameter/2,bodyRadius=bodyDiameter/2;
+    const hasLugs=hasBody&&Number.isInteger(lugCount)&&lugCount>0&&lugCount<=24&&
+      lugZ>baseZ&&lugZ<=topZ&&baseRadius>bodyRadius&&halfWidth>0&&
+      halfWidth<bodyRadius*Math.sin(Math.PI/Math.max(2,lugCount));
+    const angles=hasLugs?Array.from({length:lugCount},(_,i)=>2*Math.PI*i/lugCount):[];
+    const drawLug=angle=>{
+      const outerHalfAngle=Math.asin(halfWidth/baseRadius);
+      const innerRadius=Math.max(bodyRadius*.995,halfWidth);
+      const innerHalfAngle=Math.asin(halfWidth/innerRadius);
+      // Parallel sides meet the same circular outer edge as the base flange.
+      const arc=(radius,start,end)=>Array.from({length:9},(_,i)=>{
+        const theta=angle+start+(end-start)*i/8;
+        return [radius*Math.cos(theta),radius*Math.sin(theta)];
+      });
+      const outline=[...arc(baseRadius,-outerHalfAngle,outerHalfAngle),
+                     ...arc(innerRadius,innerHalfAngle,-innerHalfAngle)];
+      const bottom=outline.map(([x,y])=>[x,y,baseZ]);
+      const top=outline.map(([x,y])=>[x,y,lugZ]);
+      drawWalls(project,bottom,top);
+      face(project,top,'#d69a69','#ffc492');
+    };
+
+    for(const angle of angles)if(Math.sin(angle+yaw)<0)drawLug(angle);
+    if(hasBody)drawRound(project,bodyDiameter,bodyDiameter,baseZ,topZ,fitsBore?bore:0);
+    for(const angle of angles)if(Math.sin(angle+yaw)>=0)drawLug(angle);
+
+    const parts=hasLugs?'主筒与 '+lugCount+' 个凸耳':hasBody?'主筒与底部法兰':'底部法兰';
+    caption.textContent='法兰草模 · '+parts;
+    if(bore&&!fitsBore)caption.textContent+=' · 孔径超出轮廓';
+    else if(threadDiameter>0)caption.textContent+=' · 内螺纹按大径示意';
+    if(topZ>0&&topZ<=baseZ)caption.textContent+=' · 总高应大于法兰厚度';
+    else if(lugCount>0&&!hasLugs)caption.textContent+=' · 凸耳尺寸待核对';
+    return [flange.diameter,flange.thickness,flange.body,flange.height,boreIndex,
+            flange.lugCount,flange.lugWidth,flange.lugTop];
   }
 
   function drawSphere(width,height,diameter){
@@ -255,6 +349,7 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
   canvas.onlostpointercapture=()=>{pointerX=null};
   const resizeCanvas=()=>{
     zoom=undefined;
+    geometryView?.resize();
     schedule();
   };
   const resize=typeof ResizeObserver==='function'?new ResizeObserver(resizeCanvas):null;

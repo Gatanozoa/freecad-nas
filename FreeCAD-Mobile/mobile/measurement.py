@@ -4,6 +4,8 @@ import hashlib
 import json
 import re
 
+from mobile.geometry import compile_geometry, refinement_code, resolve_geometry
+
 SOURCES = {'user', 'drawing', 'estimate', 'unknown'}
 ISSUE_KINDS = {'conflict', 'ambiguity', 'unsupported', 'advisory'}
 DEFAULT_QUESTION = '请补充零件的用途、外形尺寸和厚度，并说明孔径、孔位或配合尺寸；图片没有标注时请实测后提供。'
@@ -93,11 +95,9 @@ def review_generated_plan(plan):
     """Reject incomplete model replies before applying the stored-plan review gate."""
     if not isinstance(plan, dict):
         raise ValueError('模型未返回完整的建模方案')
-    script = plan.get('script')
-    if not isinstance(script, str):
+    geometry = plan.get('geometry')
+    if geometry is None and not isinstance(plan.get('script'), str):
         raise ValueError('模型未返回脚本字段')
-    if len(script) > 50000:
-        raise ValueError('建模脚本超过 50000 字符')
     for key in ('questions', 'assumptions', 'dimensions'):
         notes = plan.get(key, [])
         if not isinstance(notes, list) or any(not isinstance(note, str) for note in notes):
@@ -109,6 +109,18 @@ def review_generated_plan(plan):
 
     questions = [q.strip() for q in plan.get('questions', []) if q.strip() != DEFAULT_QUESTION]
     dimensions = review({**plan, 'questions': questions}, model_response=True)
+    if geometry is not None:
+        resolved = resolve_geometry(geometry, dimensions['parameters'], use_references=not dimensions['ready'])
+        refinement = plan.get('refinement', '')
+        if dimensions['ready']:
+            plan['script'] = compile_geometry(resolved, dimensions['parameters'], refinement)
+        else:
+            if refinement:
+                refinement_code(refinement, resolved['details'])
+            plan['script'] = ''
+    script = plan['script']
+    if len(script) > 50000:
+        raise ValueError('建模脚本超过 50000 字符')
     if dimensions['ready']:
         if not script.strip():
             raise ValueError('尺寸已齐全，但模型返回的脚本为空。请生成完整建模脚本供整表确认')
@@ -188,10 +200,37 @@ def normalize_card_history(prompt):
 
 def approval_digest(plan, script):
     payload=[script, plan.get('measurement'),plan.get('assumptions',[]),plan.get('dimensions',[])]
+    if plan.get('geometry') is not None:
+        payload.append(plan['geometry'])
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 def approved(plan, script):
     return bool(plan and plan.get('measurement_approval')==approval_digest(plan,script))
+
+def rebuild_geometry_plan(plan, values):
+    """Apply slider values to the structure displayed on the same card."""
+    parameters = []
+    for old in review(plan)['parameters']:
+        value = values.get(old['name'], '')
+        source = old['source']
+        if not value:
+            source = 'unknown'
+        elif value != old['value'] or source == 'unknown':
+            source = 'estimate' if value == old['reference_value'] else 'user'
+        parameters.append({**old, 'value': value, 'source': source})
+    revised = {
+        **plan,
+        'summary': '按确认的结构和尺寸重建',
+        'dimensions': [f"{p['name']} {p['value']}" for p in parameters if p['value']],
+        'measurement': {'parameters': parameters, 'issues': []},
+    }
+    revised['measurement_review'] = review_generated_plan(revised)
+    if not revised['measurement_review']['ready']:
+        raise ValueError('关键尺寸仍需补充，请检查卡片')
+    revised['measurement']['parameters'] = revised['measurement_review']['parameters']
+    revised['measurement_approval'] = approval_digest(revised, revised['script'])
+    return revised
+
 
 def generation_prompt(store, row):
     prompt = normalize_card_history(row['prompt'])
