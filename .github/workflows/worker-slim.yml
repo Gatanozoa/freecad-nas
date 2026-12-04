@@ -92,6 +92,15 @@ jobs:
           done
           echo "### Verified $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "MCP threaded flange, Draft, Mobile fixed part and FCStd/STEP/STL reopening passed." >> "$GITHUB_STEP_SUMMARY"
-          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" \
-            | python -c 'import json, sys; manifest = json.load(sys.stdin); print("Compressed layer bytes:", sum(layer["size"] for layer in manifest["layers"]))' \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure the published Linux amd64 layers
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          VERSION: ${{ steps.image.outputs.version }}
+        shell: bash
+        run: |
+          manifest=$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION")
+          amd64=$(jq -r '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<< "$manifest")
+          if [[ -n "$amd64" ]]; then
+            manifest=$(docker buildx imagetools inspect --raw "$IMAGE@$amd64")
+          fi
+          jq -er '"Compressed layer bytes: \([.layers[].size] | add)"' <<< "$manifest" | tee -a "$GITHUB_STEP_SUMMARY"
