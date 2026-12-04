@@ -1,0 +1,94 @@
+name: Build and verify FreeCAD Worker Slim
+on:
+  push:
+    branches: [cad-worker-slim]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-slim-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SLIM_TEST_IMAGE: freecad-worker-slim:test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python scripts/check_release.py
+      - run: python -m pip install -r FreeCAD-Agent-Service/requirements.txt -r FreeCAD-Mobile/requirements.txt
+      - name: Check the queue and MCP contracts
+        working-directory: FreeCAD-Agent-Service
+        run: python -m unittest discover -s tests -v
+      - name: Build the Linux amd64 Worker
+        id: image
+        shell: bash
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          version=$(python -c "import runpy; print(runpy.run_path('FreeCAD-Agent-Service/cad_service/__init__.py')['__version__'])")
+          echo "name=ghcr.io/$owner/freecad-agent-worker-slim" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          docker build --platform linux/amd64 --file FreeCAD-Agent-Service/Dockerfile.slim \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            --tag "$SLIM_TEST_IMAGE" FreeCAD-Agent-Service
+      - name: Verify the fixed hole plate on the offline Worker
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --tmpfs /tmp:rw,mode=1777 \
+            --tmpfs /artifacts:rw,uid=10001,gid=10001,mode=0700 \
+            --mount type=bind,src="$PWD/scripts/worker_smoke.py",dst=/smoke.py,readonly \
+            --entrypoint /opt/freecad/usr/bin/python "$SLIM_TEST_IMAGE" /smoke.py
+      - name: Verify the MCP Agent, Mobile and artifact reopening
+        shell: bash
+        run: |
+          stack=$(mktemp -d)
+          cp deploy/cad/compose.yml deploy/cad/compose.slim.yml "$stack/"
+          token=$(python -c 'import secrets; print(secrets.token_urlsafe(36))')
+          echo "::add-mask::$token"
+          export SLIM_SMOKE_TOKEN="$token"
+          export SLIM_SMOKE_ORIGIN=http://127.0.0.1:18088
+          {
+            printf 'BIND_ADDRESS=127.0.0.1\nHTTP_PORT=18088\nCAD_VERSION=1.3.0\n'
+            printf 'PUBLIC_URL=%s\nCAD_SLIM_WORKER_IMAGE=%s\n' "$SLIM_SMOKE_ORIGIN" "$SLIM_TEST_IMAGE"
+            printf "CAD_AGENTS='{\"slim_smoke\":\"%s\"}'\n" "$token"
+          } > "$stack/.env"
+          compose=(docker compose --project-name freecad-slim-check --project-directory "$stack"
+                   -f "$stack/compose.yml" -f "$stack/compose.slim.yml")
+          cleanup() {
+            if [[ $? -ne 0 ]]; then
+              "${compose[@]}" logs --no-color
+            fi
+            "${compose[@]}" down --volumes
+          }
+          trap cleanup EXIT
+          "${compose[@]}" up -d
+          job=$(python scripts/slim_worker_e2e.py)
+          "${compose[@]}" exec -T worker /opt/freecad/usr/bin/python - "$job" < scripts/slim_worker_e2e.py
+      - uses: docker/login-action@f4ef78c080cd8ba55a85445d5b36e214a81df20a
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the verified Slim image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          VERSION: ${{ steps.image.outputs.version }}
+        shell: bash
+        run: |
+          for tag in "$VERSION" "sha-${GITHUB_SHA:0:12}"; do
+            docker tag "$SLIM_TEST_IMAGE" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          echo "### Verified $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "MCP threaded flange, Draft, Mobile fixed part and FCStd/STEP/STL reopening passed." >> "$GITHUB_STEP_SUMMARY"

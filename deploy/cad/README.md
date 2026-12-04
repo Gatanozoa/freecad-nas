@@ -21,6 +21,19 @@ Worker 首次启动时会运行 FreeCAD 自检。两个容器均显示 healthy �
 
 也可以单独下载 [compose.standalone.yml](compose.standalone.yml)，在其中填写 `PUBLIC_URL` 后运行 `docker compose -f compose.standalone.yml up -d`。该文件自带环境配置。
 
+## 使用精简 Worker
+
+精简镜像从同一版本的 FreeCAD 运行包构建，供 Agent 和 Mobile 通过现有 Gateway 调用。它使用 Debian slim 底图与离屏运行库。保留现有 Compose 项目名、目录和数据卷，把 [compose.slim.yml](compose.slim.yml) 放在当前 `compose.yml` 旁边，然后更新 Worker。
+
+```sh
+docker compose -f compose.yml -f compose.slim.yml pull worker
+docker compose -f compose.yml -f compose.slim.yml up -d --no-deps worker
+```
+
+独立部署可把命令中的 `compose.yml` 替换为 `compose.standalone.yml`。使用 NAS 的 Compose 编辑器时，给 `worker.image` 填入 `ghcr.io/gatanozoa/freecad-agent-worker-slim:1.3.0`。Gateway 地址和 Agent 口令沿用当前项目配置。
+
+切回原镜像时，用原 Compose 文件单独重新创建 Worker，并从启动日志或管理页确认模型执行端已就绪。
+
 ## 任务和数据
 
 `state` 卷持久化账号、队列和任务记录，`artifacts` 卷保存导出的模型。Worker 每次执行一个任务，默认超时为 180 秒。服务默认保存最近 10 个成功任务的产物，可在管理页调整。仅向可信 Agent 发放执行模型脚本的权限。
