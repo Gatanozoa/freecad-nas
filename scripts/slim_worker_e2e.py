@@ -19,22 +19,29 @@ import Part
 doc = App.newDocument('ThreadedFlange')
 guide = Draft.make_line(App.Vector(0, 0, 0), App.Vector(0, 0, 15))
 flange = Part.makeCylinder(18, 4).fuse(Part.makeCylinder(15, 15))
-rim = Part.makeCylinder(18, 7, App.Vector(0, 0, 4))
+rim = Part.makeCylinder(18, 7.5, App.Vector(0, 0, 3.5))
 for angle in (0, 90, 180, 270):
-    lug = Part.makeBox(18, 8, 7, App.Vector(0, -4, 4))
+    lug = Part.makeBox(4, 8, 7.5, App.Vector(14, -4, 3.5))
     lug.rotate(App.Vector(), App.Vector(0, 0, 1), angle)
     flange = flange.fuse(lug.common(rim))
-blank = flange.cut(Part.makeCylinder(10.5, 17, App.Vector(0, 0, -1)))
+flange = flange.removeSplitter()
+assert flange.isValid(), 'The flange and lugs must form a valid base'
+bore = Part.makeCylinder(10.5, 17, App.Vector(0, 0, -1))
 path = Part.makeHelix(2, 10, 10.8)
+path.rotate(App.Vector(), App.Vector(0, 0, 1), 35)
 path.translate(App.Vector(0, 0, 2))
 edge = path.Edges[0]
 profile = Part.Wire([Part.makeCircle(0.7, edge.Vertexes[0].Point, edge.tangentAt(edge.FirstParameter))])
 groove = Part.Wire(path.Edges).makePipeShell([profile], True, True)
+assert groove.isValid(), 'The helical sweep must be a valid solid'
+cutting_tool = bore.fuse(groove)
+assert cutting_tool.isValid(), 'The bore and groove must form a valid cutter'
 result = doc.addObject('Part::Feature', 'Result')
-result.Shape = blank.cut(groove).removeSplitter()
+result.Shape = flange.cut(cutting_tool)
 doc.recompute()
 assert abs(guide.Shape.Length - 15) < 0.001
-assert result.Shape.Volume < blank.Volume - 1
+assert result.Shape.isValid(), 'Cutting the threaded bore must leave a valid flange'
+assert result.Shape.Volume < flange.cut(bore).Volume - 1
 """
 
 

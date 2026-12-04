@@ -92,3 +92,6 @@ jobs:
           done
           echo "### Verified $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "MCP threaded flange, Draft, Mobile fixed part and FCStd/STEP/STL reopening passed." >> "$GITHUB_STEP_SUMMARY"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" \
+            | python -c 'import json, sys; manifest = json.load(sys.stdin); print("Compressed layer bytes:", sum(layer["size"] for layer in manifest["layers"]))' \
+            | tee -a "$GITHUB_STEP_SUMMARY"
