@@ -132,8 +132,10 @@ def verify_reopen(job_id):
     bundle = Path('/opt/freecad/usr')
     sys.path.extend(str(p) for p in (bundle / 'lib', bundle / 'Mod', *(bundle / 'Mod').iterdir()))
     with tempfile.TemporaryDirectory(dir='/tmp') as runtime:
-        os.environ['FREECAD_USER_HOME'] = runtime
-        os.environ['FREECAD_USER_DATA'] = runtime
+        os.environ.update(
+            FREECAD_USER_HOME=runtime, FREECAD_USER_DATA=runtime, FREECAD_USER_TEMP=runtime,
+            XDG_CACHE_HOME=runtime, XDG_CONFIG_HOME=runtime, XDG_DATA_HOME=runtime,
+        )
         reopen_files(path)
 
 
