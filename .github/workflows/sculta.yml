@@ -62,8 +62,8 @@ jobs:
             -v "$PWD/scripts/worker_smoke.py:/smoke.py:ro" --entrypoint python sculta-ci:worker /smoke.py
           "${run[@]}" --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 \
             -v "$PWD/scripts/mobile_smoke.py:/smoke.py:ro" --entrypoint python sculta-ci:mobile /smoke.py
-          "${run[@]}" -v "$PWD/FreeCAD-Agent-Service:/testsuite:ro" -w /testsuite --entrypoint python sculta-ci:gateway -m unittest discover -s tests
-          "${run[@]}" -v "$PWD/FreeCAD-Mobile:/testsuite:ro" -w /testsuite --entrypoint python sculta-ci:mobile -m unittest discover -s tests
+          "${run[@]}" -v "$PWD/FreeCAD-Agent-Service:/testsuite:ro" -w /tmp --entrypoint sh sculta-ci:gateway -ec 'cp -R /testsuite /tmp/suite && cd /tmp/suite && python -m unittest discover -s tests'
+          "${run[@]}" -v "$PWD/FreeCAD-Mobile:/testsuite:ro" -w /tmp --entrypoint sh sculta-ci:mobile -ec 'cp -R /testsuite /tmp/suite && cd /tmp/suite && python -m unittest discover -s tests'
       - name: Publish only missing fixed tags and verify authenticated pulls
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
