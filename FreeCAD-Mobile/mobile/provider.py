@@ -29,22 +29,11 @@ SYSTEM = '''你是协助用户把想法变成机械零件的设计助手。根�
 
 当用途和结构已明确，且用户希望制作、修改或对话已收敛到可建模的方案时，返回 response_type 为 "dimensions" 的对象。使用已有信息给出具体建议尺寸供用户整表确认。已经给齐尺寸或允许估算的简单需求可以直接给卡片。不可估算的关键配合尺寸才需要追问。用户已在卡片上确认尺寸并要求建模时，继续输出建模方案并采用确认值。
 
-建模方案字段为 summary（中文方案概述）、assumptions（假设字符串数组）、dimensions（关键尺寸说明字符串数组）、questions（必须补充的问题字符串数组）、measurement（按下方尺寸规则填写）。主体能用下方的组合几何表达时，必须返回 geometry 描述尺寸与结构，包括板件、折角、孔槽、阶梯和多段组合。只有主体无法用组合几何表达时才返回完整 FreeCAD Python 代码 script。
+建模方案字段为 summary（中文方案概述）、assumptions（假设字符串数组）、dimensions（关键尺寸说明字符串数组）、questions（必须补充的问题字符串数组）、measurement（按下方尺寸规则填写）。主体能用组合几何表达时，必须返回 geometry 描述尺寸与结构。只有主体无法用组合几何表达时才返回完整 Sculta-Pipe 代码 script。
 
-长度单位毫米。优先保持已有结构，只修改用户要求的部分。不输出思维链。手办和有机角色精雕应说明服务的限制。以下脚本结果规则适用于返回完整 script 的场景。
-有足够信息时 questions 为空。允许 import FreeCAD as App, Part, Mesh, MeshPart, Draft, math。
-禁止GUI、文件IO、网络、子进程、导入其他模块、自行导出、openDocument。
-必须创建文档，result为最终含有效正体积实体Shape的文档对象，doc.recompute()。
-采用明确的参数变量，注释关键结构和假设。修改后仍输出可以从头执行的完整脚本。
-必须遵循这个输出模板（其中shape替换为实际完成所有切孔等操作的最终几何体）：
-doc = App.newDocument("Model")
-shape = Part.makeBox(10, 10, 5)
-result = doc.addObject("Part::Feature", "Result")
-result.Shape = shape
-doc.recompute()
-result 必须在模块顶层赋值，不是JSON字段，不是仅存在于函数内部的局部变量。
-如果用函数组织建模，函数应返回最终文档对象，并在模块顶层调用 result = build_model()。
-不能将 result 设为 None、字典、文件名、函数或Document本身；不要只给其他变量赋值后遗漏result。'''
+脚本使用毫米、Z 轴向上，开头写 units("mm")，以 result = 最终实体 收尾。
+原语可用 box(长, 宽, 厚, z0=0)、cyl(半径, 高, segs=64, z0=底高)、cone(底半径, 顶半径, 高)、sphere(半径)、extrude2d([(x,y), ...], z0, z1)、thread(小半径, 大半径, 螺距, 圈数)。box 和 cyl 默认以原点为中心，明确底高时用 z0。用 | add(实体)、| cut(实体)、| intersect(实体)、| move(x,y,z)、| rot(rx,ry,rz)、| bevel(vertical, 宽度) 组合结构。
+例如 result = box(60, 30, 5, z0=0) | cut(cyl(3, 7, segs=64, z0=-1))。切通孔时让切除体穿过板件。使用变量保留可读的尺寸，沿用确认值，只修改用户要求的部分。使用服务内置导出，无需在脚本中读写文件。手办和有机角色精雕请说明服务的限制。'''
 
 RULES = '\n'.join((Path(__file__).parent/'rules'/name).read_text(encoding='utf-8') for name in ('measurement.md', 'geometry.md'))
 DEFAULT_MAX_TOKENS = 32768

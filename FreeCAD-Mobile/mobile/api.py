@@ -21,7 +21,7 @@ from mobile import __version__
 from mobile.measurement import (CARD_REBUILD_HEADER, MODIFICATION_SEPARATOR, approval_digest, card_confirmation,
                                 matches_card_values, normalize_card_history, rebuild_geometry_plan, review)
 
-FILES = {'model.FCStd','model.step','model.stl','report.json','source.py'}
+from mobile.artifacts import ARCHIVE_FILES
 
 def configured_origin(value):
     value = value.strip().rstrip('/')
@@ -293,7 +293,7 @@ def create_app(store=None):
                     return JSONResponse(store.job(job['id'], history=True))
                 if len(parts)==4 and parts[2]=='files' and request.method=='GET':
                     name=parts[3]
-                    if name not in FILES:
+                    if name not in ARCHIVE_FILES:
                         raise LookupError('文件不存在')
                     if not job['archived']:
                         return JSONResponse({'error':'本版本模型尚未归档，请重新生成','code':'NOT_ARCHIVED'},409)

@@ -80,11 +80,9 @@ class QueueTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
-    def test_geometry_and_disallowed_operations(self):
-        validate('import FreeCAD as App\nimport Part\nfrom math import pi\nresult = Part.makeBox(1,2,3)')
-        for source in ('import os', 'from . import Part', 'from FreeCAD import *', 'open("x")', 'f = eval',
-                       'x.__class__', 'result.saveAs("x")', 'from Part import export as harmless',
-                       'from FreeCAD import openDocument as helper', 'if :'):
+    def test_sculta_submission_envelope(self):
+        validate('units("mm")\nresult = box(1, 2, 3)')
+        for source in (None, '', '   ', 'other = box(1, 2, 3)', 'result == 2', 'a' * 50001):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 validate(source)
 

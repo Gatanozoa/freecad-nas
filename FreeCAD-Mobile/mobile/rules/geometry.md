@@ -1,6 +1,6 @@
 # 共用结构方案
 
-尺寸卡的实时草模和确认后生成的 FreeCAD 基体使用同一份 geometry。用零件的实际尺寸和位置组合以下几何体。四孔排布要明确四个孔的位置，折弯件要画出两条或三条腿，阶梯轴要逐段描述。用户调整尺寸时应能沿着公式更新相邻位置。每个会随尺寸卡调整的尺寸必须引用 measurement.parameters 中的确切名称。
+尺寸卡的实时草模和确认后生成的 Sculta 基体使用同一份 geometry。用零件的实际尺寸和位置组合以下几何体。四孔排布要明确四个孔的位置，折弯件要画出两条或三条腿，阶梯轴要逐段描述。用户调整尺寸时应能沿着公式更新相邻位置。每个会随尺寸卡调整的尺寸必须引用 measurement.parameters 中的确切名称。
 
 geometry 是一个对象，add 是要合并的几何体列表，cut 是要从合并结果中切除的几何体列表，可省略 cut。两个列表合计至多 32 项。每项写 shape、size、at、axis。at 默认为 [0,0,0]，axis 默认为 z。at 是底面中心的世界坐标，sphere 的 at 是球心。按当地坐标先创建几何体，然后朝向指定轴，再把底面中心或球心移动到 at。
 
@@ -29,6 +29,6 @@ geometry 是一个对象，add 是要合并的几何体列表，cut 是要从合
 {"add":[{"shape":"cylinder","size":["左段直径","左段长度"]},{"shape":"cylinder","size":["右段直径","右段长度"],"at":[0,0,"左段长度"]}]}
 ```
 
-如果草模简化了用户要求的螺纹、圆角或真实折弯，geometry.details 用文字列出这些细节。尺寸齐全时另给 refinement，它应仅定义一个 refine(shape, parameters) 函数，接收已按 geometry 生成的实体和用户确认的尺寸表，并返回补做细节后的 FreeCAD Shape。键为参数名，普通长度值是毫米数字，其余值保留原文本。用 App、Part、math 处理实体，保持已经确认的主体和尺寸。编译器会自动生成最终结果对象。几何体本身已经完整时省略 details 和 refinement。
+如果草模省略了螺纹、圆角或真实折弯，把细节列在 geometry.details。尺寸齐全时，在 refinement 给出 Sculta-Pipe 脚本，使用 base 引用后台已生成的主体，把完整实体赋给 result。以 {{尺寸参数名}} 引用卡片上的数值尺寸，后台会代入确认值。例如 result = base | bevel(vertical, {{圆角宽度}})。需要额外的切除体时可先定义局部变量，再以 result = base | cut(切除体) 合成。几何体本身已经完整时省略 details 和 refinement。
 
 给出 geometry 时由后台生成脚本，省略 script。如果无法用这些几何体表达主体，可沿用完整 script，供用户确认后执行。

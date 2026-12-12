@@ -1,14 +1,22 @@
-import {viewportReport} from './viewport.js?v=0.8.1';
-import {chatScreen, loadThumbnail} from './chat.js?v=0.8.1';
-import {providerScreen} from './provider-ui.js?v=0.8.1';
-import {createPreview,modelDownloadButtons} from './preview.js?v=0.8.1';
-import {connectionCard, taskRecord} from './chat-ui.js?v=0.8.1';
+import {viewportReport} from './viewport.js?v=0.11.0-ios.1';
+import {chatScreen, loadThumbnail} from './chat.js?v=0.11.0-ios.1';
+import {providerScreen} from './provider-ui.js?v=0.11.0-ios.1';
+import {createPreview,modelDownloadButtons} from './preview.js?v=0.11.0-ios.1';
+import {connectionCard, taskRecord} from './chat-ui.js?v=0.11.0-ios.1';
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const state={jobs:[],providers:[],poll:null,search:'',filter:'all'};
 const labels={pending:'等待处理',working:'进行中',cancelling:'正在停止',discussion:'需求讨论',review:'已完成',confirmed:'已完成',needs_confirmation:'待确认尺寸',needs_input:'待补充',failed:'未完成',cancelled:'已取消',interrupted:'已中断'};
-const stages={dimensions_review:'等待尺寸确认',dimensions_confirmed:'尺寸已确认，准备建模',pending:'等待分析',demo:'固定零件测试',generating:'正在分析需求',repairing:'正在修订回复与方案',submitting:'提交到 FreeCAD',cad_queued:'等待 FreeCAD 建模',cad_unavailable:'FreeCAD 执行端暂不可用',building:'FreeCAD 正在建模',archiving:'保存模型并准备预览',review:'模型已就绪',confirmed:'模型已就绪',needs_input:'需要你补充信息',failed:'本次生成未完成',cancelled:'任务已取消'};
+const stages={dimensions_review:'等待尺寸确认',dimensions_confirmed:'尺寸已确认，准备建模',pending:'等待分析',demo:'固定零件测试',generating:'正在分析需求',repairing:'正在修订回复与方案',submitting:'提交到 Sculta',cad_queued:'等待 Sculta 建模',cad_unavailable:'Sculta 执行端暂不可用',building:'Sculta 正在建模',archiving:'保存模型并准备预览',review:'模型已就绪',confirmed:'模型已就绪',needs_input:'需要你补充信息',failed:'本次生成未完成',cancelled:'任务已取消'};
 const active=j=>['pending','working','cancelling'].includes(j.status);
-function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(state.toast);state.toast=setTimeout(()=>$('#toast').hidden=true,6000)}
+function toast(message){
+  const container=document.querySelector('#preview-dialog[open], #dialog[open]')||document.body;
+  const notification=$('#toast');
+  container.append(notification);
+  notification.textContent=message;
+  notification.hidden=false;
+  clearTimeout(state.toast);
+  state.toast=setTimeout(()=>notification.hidden=true,6000);
+}
 async function api(path,options={}){
   const signal=options.signal||AbortSignal.timeout(path.endsWith('/test')?120000:20000);
   let response, data;
@@ -42,12 +50,36 @@ function showLogin(){
   clearTimeout(state.poll);clearInterval(state.healthTimer);
   if($('#preview-dialog').open)$('#preview-dialog').close();
 }
-function pill(job){return `<span class="pill ${job.status==='failed'?'failed':['needs_input','needs_confirmation'].includes(job.status)?'warn':''}">${esc(labels[job.status]||job.status)}</span>`}
-function showDialog(html){$('#dialog-content').innerHTML=html;$('#dialog').showModal()}
+function pill(job){
+  const tone={failed:'failed',interrupted:'failed',needs_input:'warn',needs_confirmation:'warn',review:'complete',confirmed:'complete'};
+  return `<span class="pill ${tone[job.status]||''}">${esc(labels[job.status]||job.status)}</span>`;
+}
+function showDialog(html){
+  $('#dialog-content').innerHTML=html;
+  $('#dialog-content h2').id='dialog-title';
+  $('#dialog').showModal();
+}
 $('#dialog-close').onclick=()=>$('#dialog').close();
 $('#login-form').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await post('login',Object.fromEntries(new FormData(e.target)));await boot()}catch(error){toast(error.message)}finally{b.disabled=false}};
-function backendStatus(session){const badge=$('#connection');badge.textContent=session.worker_ready?'任务后台在线':'任务后台未就绪';badge.classList.toggle('warn',!session.worker_ready);badge.title='此状态只表示移动端任务后台的心跳；FreeCAD 状态请到设置中检查。'}
-async function refreshBackendStatus(){if(document.hidden||$('#shell').hidden)return;try{backendStatus(await api('session',{signal:AbortSignal.timeout(8000)}))}catch(error){$('#connection').textContent='后台连接中断';$('#connection').classList.add('warn')}}
+function backendStatus(session) {
+  const badge = $('#connection');
+  badge.dataset.state = session.worker_ready ? 'ready' : 'unavailable';
+  badge.classList.toggle('warn', !session.worker_ready);
+  badge.textContent = session.worker_ready ? '任务后台在线' : '任务后台未就绪';
+  badge.title = '这是移动端任务后台的状态。Sculta 状态可在设置中检查。';
+}
+
+async function refreshBackendStatus() {
+  if (document.hidden || $('#shell').hidden) return;
+  try {
+    backendStatus(await api('session', {signal: AbortSignal.timeout(8000)}));
+  } catch {
+    const badge = $('#connection');
+    badge.dataset.state = 'unavailable';
+    badge.classList.add('warn');
+    badge.textContent = '后台连接中断';
+  }
+}
 async function boot(){
   try{
     const session=await api('session');
@@ -62,7 +94,9 @@ async function boot(){
     }else if(error.status!==401){showLogin();toast(error.message)}
   }
 }
-function options(selected){return `<option value="">请选择模型配置</option>`+state.providers.map(p=>`<option value="${esc(p.id)}" ${p.id===selected?'selected':''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}
+function options(selected){
+  if(!state.providers.length)return '<option value="">尚未添加模型</option>';
+  return `<option value="">请选择模型配置</option>`+state.providers.map(p=>`<option value="${esc(p.id)}" ${p.id===selected?'selected':''}>${esc(p.name)} · ${esc(p.model)}</option>`).join('')}
 const recentKey='zaowu-recent-job';
 let routeEpoch=0;
 function recentJobId(){try{return localStorage.getItem(recentKey)}catch{return null}}
@@ -83,6 +117,7 @@ async function findConversation(id){
 }
 function renderUnavailable(retry,isChat=true){
   const host=$('#main');
+  $('#connection').dataset.state='unavailable';
   $('#connection').textContent='后台连接中断';
   $('#connection').classList.add('warn');
   host.classList.toggle('chat-page',isChat);
@@ -100,6 +135,8 @@ async function route(){
   state.detailCleanup?.();state.detailCleanup=null;
   $('#main').classList.remove('chat-page','chat-home');
   $('#main').innerHTML='<p class="muted" role="status">正在加载…</p>';
+  window.scrollTo(0,0);
+  $('#main').scrollTop=0;
   const [page,id]=(originalHash.slice(1)||'conversation').split('/');
   const isChat=['conversation','recent','new','job','create'].includes(page);
   const nav=isChat?'conversation':page==='detail'?'library':page==='model'?'settings':page;
@@ -126,7 +163,7 @@ async function route(){
         }
       });
     }else if(page==='detail')await detail(id,isCurrent);
-    else if(page==='model')await providerScreen({id,api,toast});
+    else if(page==='model')await providerScreen({id,api,toast,isCurrent});
     else if(page==='settings')await settings(isCurrent);
     else await library(isCurrent);
   }catch(error){
@@ -152,9 +189,12 @@ async function library(isCurrent){
   if(!isCurrent())return;
   state.jobs=jobs;
   $('#main').innerHTML=`<div class="page-head"><h1>模型库</h1></div>
-    <div class="library-controls"><label for="search">搜索</label>
-      <input id="search" type="search" placeholder="搜索模型名称或需求" value="${esc(state.search)}">
-      <div class="library-filters" aria-label="筛选状态">${Object.entries(libraryFilters).map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
+    <div class="library-controls">
+      <div class="library-search">
+        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg>
+        <input id="search" type="search" aria-label="搜索模型" placeholder="搜索模型名称或需求" value="${esc(state.search)}">
+      </div>
+      <div class="library-filters" role="group" aria-label="筛选状态">${Object.entries(libraryFilters).map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${state.filter===key}">${label}</button>`).join('')}</div>
     </div><div id="model-list"></div>`;
   $('#search').oninput=e=>{state.search=e.target.value;cards()};
   for(const button of $('#main').querySelectorAll('[data-filter]')){
@@ -180,9 +220,9 @@ async function library(isCurrent){
 function cards(){
   const filtered=state.jobs.filter(libraryMatch);
   $('#model-list').innerHTML=filtered.length?`<div class="cards library-cards">${filtered.map(j=>`<a class="card" href="#${j.status==='discussion'?'job':'detail'}/${j.id}">
-    <div class="card-preview" ${j.archived?`data-library-thumb="${j.id}"`:''}>${j.images.length?`<img src="/api/uploads/${j.images[0]}" alt="">`:'<div class="block" aria-hidden="true"></div>'}</div>
+    <div class="card-preview" ${j.archived?`data-library-thumb="${j.id}"`:''}>${j.images.length?`<img src="/api/uploads/${j.images[0]}" alt="">`:'<svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 21 7.4v9.2L12 21.5 3 16.6V7.4ZM3.5 7.6l8.5 4.8 8.5-4.8M12 12.4v8.9"/></svg>'}</div>
     <div class="card-body"><h3>${esc(j.name)}</h3>${j.status==='discussion'?'':`<p class="muted">第 ${j.version} 版${j.report?.dimensions?' · '+esc(j.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm':''}</p>`}${pill(j)}</div>
-    </a>`).join('')}</div><p class="field-note library-note">同一项目的多个版本集中在项目内。</p>`
+    </a>`).join('')}</div>`
     :`<div class="empty"><h2>${state.jobs.length?'没有符合条件的模型':'模型库为空'}</h2>${state.jobs.length?'':'<a class="text-link" href="#new">新建对话</a>'}</div>`;
   watchLibraryThumbnails();
 }
@@ -209,12 +249,14 @@ async function detail(id,isCurrent){
   if(job.status==='discussion'){location.replace('#job/'+job.id);return}
   const versions=(await api('jobs?project='+encodeURIComponent(job.project))).filter(version=>version.status!=='discussion').reverse();
   if(!isCurrent())return;
-  $('#main').innerHTML=`<div class="page-head detail-heading"><h1>任务详情</h1><a class="text-link" href="#library">返回模型库</a></div>
-    <div id="detail-state" class="detail-state"></div>
+  $('#main').innerHTML=`<div class="page-head detail-heading">
+      <a class="back" href="#library">返回模型库</a>
+      <h1>任务详情</h1>
+    </div>
     <div class="page-head model-heading"><h2>${esc(job.name)}</h2><select id="versions" class="version-select" aria-label="选择模型版本">${versions.map(version=>
       `<option value="${esc(version.id)}" ${version.id===id?'selected':''}>第 ${version.version} 版 · ${esc(labels[version.status])}</option>`).join('')}</select></div>
     <div class="detail-layout detail-project">
-      <section><div id="facts"></div><div id="project-preview"></div><div class="panel"><h3>需求与参考</h3><p>${esc(job.prompt).replace(/\n/g,'<br>')}</p>
+      <section><div id="project-preview"></div><div id="facts"></div><div class="panel"><h3>需求与参考</h3><p>${esc(job.prompt).replace(/\n/g,'<br>')}</p>
         <div class="images">${job.images.map((image,i)=>`<a href="/api/uploads/${image}" target="_blank" rel="noopener"><img src="/api/uploads/${image}" width="80" height="70" style="object-fit:contain" alt="参考图 ${i+1}"></a>`).join('')}</div></div></section>
       <aside><div id="detail-feedback" hidden></div><div id="task-panel"></div></aside>
     </div>`;
@@ -228,15 +270,19 @@ async function detail(id,isCurrent){
     if(next.status==='discussion'){location.replace('#job/'+next.id);return}
     const open=[...$('#task-panel').querySelectorAll('details')].map(node=>node.open);
     job=next;
-    const status=`${labels[job.status]} · 第 ${job.version} 版`;
     const selected=$('#versions').selectedOptions[0];
     if(selected)selected.textContent=`第 ${job.version} 版 · ${labels[job.status]}`;
-    $('#detail-state').textContent=status;
     renderFacts(job);
     renderTask(job);
     $('#task-panel').querySelectorAll('details').forEach((node,i)=>{node.open=!!open[i]});
-    $('#project-preview').innerHTML=job.archived?'<button class="primary" id="detail-preview">打开模型预览</button>':'';
-    if(job.archived)$('#detail-preview').onclick=()=>preview.open(job);
+    const projectPreview=$('#project-preview');
+    projectPreview.replaceChildren();
+    if(job.archived){
+      projectPreview.innerHTML='<button id="detail-preview"><span class="model-thumbnail"></span><span>打开模型预览</span></button>';
+      $('#detail-preview').onclick=()=>preview.open(job);
+      const target=projectPreview.querySelector('.model-thumbnail');
+      loadThumbnail(job,target,()=>isCurrent()&&target.isConnected);
+    }
     $('#modify')?.addEventListener('click',modify);
     $('#cancel')?.addEventListener('click',async e=>{
       e.target.disabled=true;
@@ -271,7 +317,7 @@ async function detail(id,isCurrent){
   if(active(job))state.poll=setTimeout(poll,2500);
 }
 function renderFacts(job){
-  $('#facts').innerHTML=`${job.report?.dimensions?`<div class="panel"><h3>实际尺寸</h3><p class="muted">${job.report.dimensions.map((v,i)=>`${'XYZ'[i]} ${Number(v.toFixed(3))} mm`).join(' / ')}</p></div>`:''}
+  $('#facts').innerHTML=`${job.report?.dimensions?`<div class="panel"><h3>实际尺寸</h3><div class="actual-size">${job.report.dimensions.map((v,i)=>`<span><small>${'XYZ'[i]}</small>${Number(v.toFixed(3))} mm</span>`).join('')}</div></div>`:''}
     ${job.plan?`<div class="panel"><h3>结构与假设</h3><p>${esc(job.plan.summary)}</p>
       ${job.plan.dimensions?.length?'<ul class="list">'+job.plan.dimensions.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':''}
       ${job.plan.assumptions?.length?'<ul class="list">'+job.plan.assumptions.map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>':''}</div>`:''}`;
@@ -282,14 +328,14 @@ function renderTask(job){
   $('#task-panel').innerHTML=`
     ${activeJob?`<div class="panel"><h3>${esc(stateText)}</h3>
       ${job.position?`<p class="muted">前方 ${Math.max(0,job.position-1)} 个任务</p>`:''}
-      ${job.stage==='cad_unavailable'?'<p class="notice error">'+esc(job.cad_health?.message||'FreeCAD 执行端未就绪，正在等待恢复。')+'</p>':''}
+      ${job.stage==='cad_unavailable'?'<p class="notice error">'+esc(job.cad_health?.message||'Sculta 执行端未就绪，正在等待恢复。')+'</p>':''}
       <button id="cancel">取消任务</button></div>`:''}
     ${taskRecord(job,{esc,active})}
     ${job.status==='needs_confirmation'?'<div class="panel"><p>关键尺寸已整理，请在会话中确认后开始建模。</p><button id="modify">打开尺寸确认卡片</button></div>':''}
     ${job.status==='needs_input'?'<div class="panel"><ul class="list">'+(job.plan?.questions||[]).map(q=>`<li>${esc(q)}</li>`).join('')+'</ul><button id="modify" class="primary">补充信息</button></div>':''}
     ${['failed','cancelled','interrupted'].includes(job.status)?'<div class="panel"><p>'+esc(job.status==='cancelled'?'任务已取消。':'本次生成未完成。')+'</p><button id="modify">修改并重新生成</button></div>':''}
     ${job.error?`<details class="project-disclosure"><summary>错误原因与技术详情</summary><pre>${esc(job.error)}</pre></details>`:''}
-    ${job.archived?`<div class="panel"><h3>下载模型</h3><div class="actions">${modelDownloadButtons()}</div></div>`:''}
+    ${job.archived?`<div class="panel"><h3>下载模型</h3><div class="preview-downloads">${modelDownloadButtons()}</div></div>`:''}
     <div class="panel"><h3>用量</h3><p class="muted">${usage(job.usage)}</p></div>
     <details class="project-disclosure"><summary>高级信息 · 生成脚本</summary><p class="mono">任务 ${esc(job.id)}<br>CAD ${esc(job.remote||'尚未提交')}</p>
       ${job.script?'<pre id="source-code">'+esc(job.script)+'</pre>':'<p class="muted">本次任务尚未生成可用脚本。</p>'}</details>
@@ -297,7 +343,7 @@ function renderTask(job){
   $('#download-source')?.addEventListener('click',()=>{
     const url=URL.createObjectURL(new Blob([job.script],{type:'text/plain;charset=utf-8'}));
     const link=document.createElement('a');
-    link.href=url;link.download='model.py';link.click();
+    link.href=url;link.download='model.sculta';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),10000);
   });
   $('#rename').onclick=()=>{
@@ -331,17 +377,23 @@ async function settings(isCurrent=()=>location.hash==='#settings'){
       ${p.vision?`<button data-vision="${p.id}">图片测试</button>`:''}<button data-remove-provider="${p.id}" class="danger">删除</button></div></div>`).join('');
   const open=new Set([...document.querySelectorAll('.settings-disclosure[open]')].map(node=>node.id));
   $('#main').innerHTML=`<div class="settings-page"><div class="page-head"><h1>设置</h1></div><div class="settings-layout">
-    <section class="panel settings-model"><h3>模型服务</h3>
-      ${current?`<p class="muted">${esc(current.name)} · 默认<br>${esc(current.model)} · ${current.vision?'图片输入已启用':'仅文字'}</p>`:'<p class="muted">尚未添加模型</p>'}</section>
-    <button class="primary" id="add-provider">＋ 添加模型</button>
+    <section class="settings-group" aria-labelledby="settings-model-heading">
+    <h2 id="settings-model-heading">当前模型</h2>
+    <div class="settings-model">
+      <div>${current?`<h3>${esc(current.name)}</h3><p class="muted">${esc(current.model)} · ${current.vision?'支持图片':'仅文字'}</p>`:'<p class="muted">尚未添加模型</p>'}</div>
+      <button id="add-provider">添加模型</button>
+    </div>
     <details class="settings-disclosure" id="settings-providers"><summary>编辑模型服务</summary>
       <div id="providers" class="settings-body">${editRows||'<p class="muted">请先添加一个模型配置。</p>'}</div></details>
     <details class="settings-disclosure" id="settings-default"><summary>默认模型</summary><div class="settings-body">
       <label>新会话默认模型<select id="default-provider">${options(current?.id)}</select></label></div></details>
+    </section>
+    <section class="settings-group" aria-labelledby="settings-workbench-heading">
+    <h2 id="settings-workbench-heading">工作台</h2>
     <details class="settings-disclosure" id="settings-connection"><summary>连接与存储</summary><div class="settings-body">
-      <p class="muted" id="cad-status">FreeCAD 连接尚未测试</p><button id="test-cad">检查 FreeCAD</button>
+      <p class="muted" id="cad-status">Sculta 连接尚未测试</p><button id="test-cad">检查 Sculta</button>
       <p class="muted">已归档模型约 ${(storage.bytes/1024/1024).toFixed(2)} MB。成功版本保留到手动删除。</p>
-      <p class="muted" id="client-version">客户端 0.8.1 · 服务端 ${esc(state.serverVersion||'未知')}</p>
+       <p class="muted" id="client-version">客户端 0.11.0-ios.1 · 服务端 ${esc(state.serverVersion||'未知')}</p>
       <button id="refresh-interface">检查更新并刷新界面</button><details><summary>键盘与窗口诊断</summary><pre id="viewport-report">${esc(viewportReport())}</pre></details>
     </div></details>
     <details class="settings-disclosure" id="settings-password"><summary>修改密码</summary><div class="settings-body">
@@ -349,9 +401,10 @@ async function settings(isCurrent=()=>location.hash==='#settings'){
       <label>新密码<input type="password" name="new" minlength="8" maxlength="128" autocomplete="new-password" required></label>
       <button>修改密码并重新登录</button></form>
     </div></details>
+    </section>
   </div><button id="logout" class="quiet">退出登录</button></div>`;
   for(const node of document.querySelectorAll('.settings-disclosure'))node.open=open.has(node.id);
-  $('#refresh-interface').onclick=async()=>{if('serviceWorker' in navigator){try{const registration=await navigator.serviceWorker.getRegistration();await registration?.update();if(registration?.waiting){await new Promise(resolve=>{navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true});registration.waiting.postMessage('ACTIVATE_UPDATE');setTimeout(resolve,1500)})}}catch{}}location.reload()};$('#add-provider').onclick=()=>providerForm();document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>providerForm(state.providers.find(p=>p.id===b.dataset.edit)));document.querySelectorAll('[data-test],[data-vision]').forEach(b=>b.onclick=()=>{showDialog('<h2>测试模型连接</h2><p>将发送一次小型测试请求，会产生少量模型调用费用。</p><button id="run-test" class="primary">开始测试</button>');$('#run-test').onclick=async e=>{e.target.disabled=true;try{const result=await post('providers/'+(b.dataset.test||b.dataset.vision)+'/test',{vision:!!b.dataset.vision});$('#dialog-content').innerHTML='<h2>测试已返回</h2><p>'+esc(result.note)+'</p><pre>'+esc(result.answer)+'</pre>';await settings()}catch(error){toast(error.message);e.target.disabled=false}}});document.querySelectorAll('[data-remove-provider]').forEach(b=>b.onclick=()=>{showDialog('<h2>删除模型配置？</h2><p>历史任务会保留。已提交的任务使用提交时的配置快照。</p><button id="remove-provider" class="danger">确认删除</button>');$('#remove-provider').onclick=async()=>{await api('providers/'+b.dataset.removeProvider,{method:'DELETE'});$('#dialog').close();settings()}});$('#default-provider').onchange=async e=>{if(!e.target.value)return;try{await post('preferences',{default_provider:e.target.value});await settings();toast('默认模型已保存到 NAS')}catch(error){toast(error.message)}};$('#password-form').onsubmit=async e=>{e.preventDefault();try{await post('password',Object.fromEntries(new FormData(e.target)));showLogin();toast('密码已修改，请重新登录')}catch(error){toast(error.message)}};$('#logout').onclick=async()=>{await post('logout',{});showLogin()};$('#test-cad').onclick=async()=>{try{const result=await api('cad');$('#cad-status').textContent=result.ready?'FreeCAD 已就绪':'FreeCAD 暂未就绪，请检查其管理页'}catch(e){toast(e.message)}}}
+  $('#refresh-interface').onclick=async()=>{if('serviceWorker' in navigator){try{const registration=await navigator.serviceWorker.getRegistration();await registration?.update();if(registration?.waiting){await new Promise(resolve=>{navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true});registration.waiting.postMessage('ACTIVATE_UPDATE');setTimeout(resolve,1500)})}}catch{}}location.reload()};$('#add-provider').onclick=()=>providerForm();document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>providerForm(state.providers.find(p=>p.id===b.dataset.edit)));document.querySelectorAll('[data-test],[data-vision]').forEach(b=>b.onclick=()=>{showDialog('<h2>测试模型连接</h2><p>将发送一次小型测试请求，会产生少量模型调用费用。</p><button id="run-test" class="primary">开始测试</button>');$('#run-test').onclick=async e=>{e.target.disabled=true;try{const result=await post('providers/'+(b.dataset.test||b.dataset.vision)+'/test',{vision:!!b.dataset.vision});$('#dialog-content').innerHTML='<h2 id="dialog-title">测试已返回</h2><p>'+esc(result.note)+'</p><pre>'+esc(result.answer)+'</pre>';await settings()}catch(error){toast(error.message);e.target.disabled=false}}});document.querySelectorAll('[data-remove-provider]').forEach(b=>b.onclick=()=>{showDialog('<h2>删除模型配置？</h2><p>历史任务会保留。已提交的任务使用提交时的配置快照。</p><button id="remove-provider" class="danger">确认删除</button>');$('#remove-provider').onclick=async()=>{await api('providers/'+b.dataset.removeProvider,{method:'DELETE'});$('#dialog').close();settings()}});$('#default-provider').onchange=async e=>{if(!e.target.value)return;try{await post('preferences',{default_provider:e.target.value});await settings();toast('默认模型已保存到 NAS')}catch(error){toast(error.message)}};$('#password-form').onsubmit=async e=>{e.preventDefault();try{await post('password',Object.fromEntries(new FormData(e.target)));showLogin();toast('密码已修改，请重新登录')}catch(error){toast(error.message)}};$('#logout').onclick=async()=>{await post('logout',{});showLogin()};$('#test-cad').onclick=async()=>{try{const result=await api('cad');$('#cad-status').textContent=result.ready?'Sculta 已就绪':'Sculta 暂未就绪，请检查其管理页'}catch(e){toast(e.message)}}}
 function providerForm(p={}){location.hash='model/'+(p.id||'new')}
 window.addEventListener('unhandledrejection',e=>{e.preventDefault();toast(e.reason?.message||'操作未完成，请重试')});
 boot();

@@ -5,6 +5,7 @@ import json
 import re
 
 from mobile.geometry import compile_geometry, refinement_code, resolve_geometry
+from mobile.script_contract import prepare_script
 
 SOURCES = {'user', 'drawing', 'estimate', 'unknown'}
 ISSUE_KINDS = {'conflict', 'ambiguity', 'unsupported', 'advisory'}
@@ -124,6 +125,7 @@ def review_generated_plan(plan):
     if dimensions['ready']:
         if not script.strip():
             raise ValueError('尺寸已齐全，但模型返回的脚本为空。请生成完整建模脚本供整表确认')
+        plan['script'] = prepare_script(script)
         return dimensions
 
     generic = {DEFAULT_QUESTION, REQUIRED_PARAMETERS_ISSUE}

@@ -16,8 +16,8 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
     sock=socket.socket();sock.bind(('127.0.0.1',0));origin='http://127.0.0.1:'+str(sock.getsockname()[1]);os.environ['PUBLIC_URL']=origin
     store=Store(directory)
     job=store.submit('失败页面验证',None,[],demo=True)
-    script='import Part\nshape = Part.makeCylinder(50, 5)\n'
-    store.update(job,status='failed',stage='failed',script=script,error='Define result as the final FreeCAD document object with Shape')
+    script='units("mm")\nresult = box(50, 5, 0)\n'
+    store.update(job,status='failed',stage='failed',script=script,error='Sculta modeling failed: result has zero volume')
     server=uvicorn.Server(uvicorn.Config(create_app(store),log_level='critical',access_log=False))
     thread=threading.Thread(target=lambda:server.run(sockets=[sock]),daemon=True);thread.start()
     while not server.started:time.sleep(.05)
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             summary=page.locator('summary').filter(has_text='高级信息')
             expect(summary).to_be_visible();summary.click();expect(page.locator('#source-code')).to_have_text(script)
             with page.expect_download() as download:page.locator('#download-source').click()
-            assert download.value.suggested_filename=='model.py'
+            assert download.value.suggested_filename=='model.sculta'
             assert open(download.value.path(),encoding='utf-8').read()==script
             expect(page.locator('#rename')).to_be_visible();expect(page.locator('#delete')).to_be_visible()
             page.screenshot(path=str(qa/'screens/10-failed-details-mobile.png'),full_page=True)

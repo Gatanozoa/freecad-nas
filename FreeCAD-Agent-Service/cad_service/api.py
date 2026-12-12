@@ -19,13 +19,13 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from cad_service.policy import validate
+from cad_service.artifacts import FILES
 from cad_service import __version__
 from cad_service.queue import Queue, RETAIN_SUCCEEDED
 from cad_service.management import Management
 from cad_service.admin_api import AdminAPI
 
 agent_context = ContextVar('agent', default=None)
-FILES = {'source.py', 'model.FCStd', 'model.step', 'model.stl', 'report.json'}
 
 
 def expired_problem(row):
@@ -72,8 +72,11 @@ def create_app(state=None, artifacts=None, agents=None, base_url=None):
     if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
         raise ValueError('PUBLIC_URL must be an HTTP(S) origin')
     hosts = list(dict.fromkeys([parsed.hostname, 'localhost', '127.0.0.1'] + os.getenv('ALLOWED_HOSTS', '').split(',')))
-    server = FastMCP('freecad-queue', stateless_http=True, json_response=True, streamable_http_path='/mcp',
-        instructions='Submit FreeCAD Python code then poll the job. All lengths mm. Define result as the final FreeCAD document object with a valid solid Shape. Service never calls an LLM. One global FIFO worker; each agent sees only its own jobs. Use stable request_id for retries. Do not submit tokens in code. No GUI or manual export; service exports FCStd/STEP/STL.',
+    server = FastMCP('sculta-queue', stateless_http=True, json_response=True, streamable_http_path='/mcp',
+        instructions='Submit Sculta-Pipe in millimeters and assign the final solid to result. '
+                     'Example: result = box(60, 30, 5, z0=0) | cut(cyl(3, 7, z0=-1)). '
+                     'Poll the durable FIFO job and download STEP/STL/3MF and source.sculta after success. '
+                     'Use stable request_id for identical retries. File imports are disabled.',
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
             allowed_hosts=[pattern for host in hosts if host for pattern in (host, host + ':*')]))
 
@@ -85,7 +88,7 @@ def create_app(state=None, artifacts=None, agents=None, base_url=None):
 
     @server.tool()
     async def submit_model(script: str, description: str = '', request_id: str = '') -> dict:
-        """Queue FreeCAD Python code. Imports allowed: FreeCAD, Part, Mesh, MeshPart, Draft, math. Set result to a valid document object. No file I/O, subprocesses, networking, introspection or self-export. Reuse request_id only for identical retries."""
+        """Queue a standalone Sculta-Pipe script in mm. Assign the finished solid to result. The worker handles exports."""
         validate(script)
         return queue.submit(agent(), script, description, request_id)
 
@@ -132,10 +135,10 @@ def create_app(state=None, artifacts=None, agents=None, base_url=None):
             value = queue.health()
         except sqlite3.Error:
             value = {'ready': False, 'worker': 'queue unavailable'}
-        return JSONResponse(value, status_code=200 if value['ready'] else 503)
+        return JSONResponse({**value, 'engine': 'sculta'}, status_code=200 if value['ready'] else 503)
 
     async def info(request):
-        return JSONResponse({'service': 'FreeCAD Agent Service', 'version': __version__, 'mcp': '/mcp', 'admin':'/admin',
+        return JSONResponse({'service': 'Sculta Agent Service', 'engine': 'sculta', 'version': __version__, 'mcp': '/mcp', 'admin':'/admin',
                              'transport': 'Streamable HTTP', 'concurrency': 1})
 
     async def download(request):

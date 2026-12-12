@@ -1,4 +1,4 @@
-// Orthographic preview of the same unions, intersections and cuts used in FreeCAD.
+// Orthographic preview of the same unions, intersections and cuts used in Sculta.
 const sizeCount={box:3,cylinder:2,cone:3,sphere:1,hex:2,wedge:4};
 const operations={'+':(a,b)=>a+b,'-':(a,b)=>a-b,'*':(a,b)=>a*b,'/':(a,b)=>a/b};
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];

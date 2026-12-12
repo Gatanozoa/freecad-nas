@@ -29,8 +29,8 @@ const eventLabels = {
   pending: '任务已提交', demo: '固定零件测试已提交',
   generating: '分析需求', repairing: '修订回复与方案', discussion: '已回复需求讨论',
   needs_input: '等待补充尺寸', dimensions_review: '生成尺寸确认清单',
-  dimensions_confirmed: '用户确认尺寸', submitting: '提交给 FreeCAD',
-  cad_queued: '进入 FreeCAD 队列', cad_unavailable: '等待 FreeCAD 执行端',
+  dimensions_confirmed: '用户确认尺寸', submitting: '提交给 Sculta',
+  cad_queued: '进入 Sculta 队列', cad_unavailable: '等待 Sculta 执行端',
   building: '建模与检查', archiving: '保存模型文件',
   review: '模型已就绪', confirmed: '用户确认模型',
   failed: '生成未完成', cancelled: '任务已取消',
@@ -55,7 +55,7 @@ export function taskRecord(job, {esc, active}, expanded = false) {
     ? ' · ' + Math.max(0, Math.round(last.at - job.created)) + ' 秒' : '';
   const summary = events.length ? `${events.length} 条记录${duration}` : '仅保留最新状态';
   return `<details class="task-record" data-record="${esc(job.id)}"${expanded ? ' open' : ''}>
-    <summary><span><strong>任务记录</strong><small>${summary}</small></span><span class="record-toggle">${icon('expand')}${icon('collapse')}</span></summary>
+    <summary><span><strong>任务记录</strong><small>${summary}</small></span></summary>
     <div class="record-body">
       ${!hasCompleteHistory ? '<p class="field-note">历史任务的早期步骤未记录。</p>' : ''}
       ${events.length ? `<ol>${events.map((event, i) => {

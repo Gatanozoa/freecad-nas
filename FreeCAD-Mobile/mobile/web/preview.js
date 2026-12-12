@@ -1,14 +1,16 @@
 // A same-URL history entry lets the browser Back action close the preview first.
 const PREVIEW_ENTRY = 'zaowuPreview';
-const MODEL_FILES = [['model.stl','STL'], ['model.step','STEP'], ['model.FCStd','FCStd']];
+const MODEL_FILES = [['model.stl','STL'], ['model.step','STEP'], ['model.3mf','3MF'],
+  ['source.sculta','Sculta 源文件']];
 
 export function modelDownloadButtons(){
-  return MODEL_FILES.map(([file,label])=>`<button type="button" data-download="${file}">${label}</button>`).join('');
+  return MODEL_FILES.map(([file,label])=>`<button type="button" data-download="${file}"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>${label}</button>`).join('');
 }
 
 export function createPreview({isCurrent,toast,esc,download,onContinue}){
   const dialog=document.querySelector('#preview-dialog');
   const content=dialog.querySelector('.preview-content');
+  const title=dialog.querySelector('#preview-title');
   const closeButton=dialog.querySelector('[data-close-preview]');
   let viewer, lastJob, epoch=0, dismissing=false, afterDismiss;
 
@@ -70,21 +72,20 @@ export function createPreview({isCurrent,toast,esc,download,onContinue}){
   function show(job){
     lastJob=job;
     const generation=++epoch;
+    title.textContent=`第 ${job.version} 版 · 模型预览`;
     content.innerHTML=`
-      <h2 id="preview-title">第 ${esc(job.version)} 版 · 模型预览</h2>
       <div class="tabs" role="tablist" aria-label="预览方式">
         <button type="button" id="preview-model" role="tab" aria-selected="true" aria-controls="preview-viewer" class="selected">三维预览</button>
         <button type="button" id="preview-drawings" role="tab" aria-selected="false" aria-controls="preview-projections" tabindex="-1">三视图</button>
       </div>
-      <div class="viewer" id="preview-viewer"></div>
-      <div class="drawings" id="preview-projections" hidden></div>
-      <p class="scroll-note">拖动旋转 · 双指缩放</p>
+      <div class="viewer" id="preview-viewer" role="tabpanel" aria-labelledby="preview-model"></div>
+      <div class="drawings" id="preview-projections" role="tabpanel" aria-labelledby="preview-drawings" hidden></div>
       ${job.report?.dimensions?`<p class="preview-dimensions">${esc(job.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))} mm</p>`:''}
       ${job.plan?.summary?`<p>${esc(job.plan.summary)}</p>`:''}
-      ${job.plan?.assumptions?.length?`<div class="notice"><strong>建模假设</strong><ul>${job.plan.assumptions.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></div>`:''}
+      ${job.plan?.assumptions?.length?`<details><summary>建模假设</summary><ul>${job.plan.assumptions.map(s=>`<li>${esc(s)}</li>`).join('')}</ul></details>`:''}
       <div class="preview-actions">
         <div class="preview-downloads" role="group" aria-label="下载模型">${modelDownloadButtons()}</div>
-        <button type="button" id="continue-chat">返回会话修改</button>
+        <button type="button" class="primary" id="continue-chat">返回会话修改</button>
       </div>`;
 
     dialog.showModal();
@@ -129,7 +130,7 @@ export function createPreview({isCurrent,toast,esc,download,onContinue}){
       view.innerHTML='<div class="viewer-message">正在加载模型…</div>';
       const current=()=>isCurrent()&&generation===epoch;
       try{
-        const {mountViewer}=await import('./viewer.js?v=0.8.1');
+        const {mountViewer}=await import('./viewer.js?v=0.11.0-ios.1');
         if(!current())return;
         const loaded=await mountViewer(view,`/api/jobs/${job.id}/files/model.stl`);
         if(current())viewer=loaded;else loaded.dispose();

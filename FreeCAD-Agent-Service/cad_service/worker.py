@@ -12,6 +12,7 @@ import threading
 import time
 
 from cad_service.queue import Queue
+from cad_service.artifacts import SCULTA_SOURCE
 from cad_service import __version__
 from cad_service.cleanup import clean_job, clean_pending, remove_child
 
@@ -42,20 +43,15 @@ class Executor:
 
     def _run(self, folder, script, cancelled, stopping):
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / 'source.py').write_text(script, encoding='utf-8')
+        (folder / SCULTA_SOURCE).write_text(script, encoding='utf-8')
         report_path = folder / 'report.json'
         report_path.unlink(missing_ok=True)
         home = self.home_root / folder.name
-        for suffix in ('', 'config', 'data', 'cache', 'tmp'):
-            (home / suffix).mkdir(parents=True, exist_ok=True)
+        home.mkdir(parents=True, exist_ok=True)
         env = {
-            'PATH': '/opt/freecad/usr/bin:/usr/bin:/bin', 'LD_LIBRARY_PATH': '/opt/freecad/usr/lib',
+            'PATH': '/usr/local/bin:/usr/bin:/bin',
             'PYTHONPATH': str(Path(__file__).resolve().parents[1]),
-            'HOME': str(home), 'FREECAD_USER_HOME': str(home),
-            'FREECAD_USER_DATA': str(home / 'data'), 'FREECAD_USER_TEMP': str(home / 'tmp'),
-            'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_DATA_HOME': str(home / 'data'),
-            'XDG_CACHE_HOME': str(home / 'cache'), 'TMPDIR': str(home / 'tmp'),
-            'QT_QPA_PLATFORM': 'offscreen', 'PYTHONDONTWRITEBYTECODE': '1',
+            'HOME': str(home), 'TMPDIR': str(home), 'PYTHONDONTWRITEBYTECODE': '1',
             'PYTHONUNBUFFERED': '1', 'CAD_TIMEOUT': str(self.timeout), 'LANG': 'C.UTF-8',
         }
         terminal_error = None
@@ -72,7 +68,7 @@ class Executor:
                         terminal_error = ('cancelled', 'Cancelled by client')
                         break
                     if time.monotonic() >= deadline:
-                        terminal_error = ('failed', f'FreeCAD timed out after {self.timeout} seconds')
+                        terminal_error = ('failed', f'Sculta timed out after {self.timeout} seconds')
                         break
                     time.sleep(.25)
             finally:
@@ -89,7 +85,7 @@ class Executor:
                 output.seek(0, 2)
                 output.seek(max(0, output.tell() - 2000))
                 message = output.read().decode('utf-8', errors='replace')
-            return 'failed', None, message or f'FreeCAD exited with code {process.returncode}'
+            return 'failed', None, message or f'Sculta exited with code {process.returncode}'
         report = json.loads(report_path.read_text(encoding='utf-8'))
         return 'succeeded', report, None
 
@@ -97,7 +93,7 @@ class Executor:
 def main():
     import fcntl
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    log.info('FreeCAD Agent Service worker version %s', __version__)
+    log.info('Sculta Agent Service worker version %s', __version__)
     queue = Queue(os.getenv('STATE_DIR', '/state'))
     queue.initialize()
     lock = (queue.state / 'worker.lock').open('a')
@@ -108,7 +104,7 @@ def main():
     queue.recover()
     stop = threading.Event()
     ready = threading.Event()
-    phase = {'message': 'FreeCAD startup test'}
+    phase = {'message': 'Sculta startup test'}
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     def heartbeat():
@@ -121,25 +117,20 @@ def main():
     heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
     heartbeat_thread.start()
     executor = Executor(int(os.getenv('CAD_TIMEOUT', '180')))
-    smoke = """import FreeCAD as App
-import Part
-doc = App.newDocument('Startup')
-result = doc.addObject('Part::Feature', 'Plate')
-result.Shape = Part.makeBox(60, 30, 5).cut(Part.makeCylinder(3, 7, App.Vector(30, 15, -1)))
-doc.recompute()
-"""
+    smoke = 'result = box(60, 30, 5, z0=0) | cut(cyl(3, 7, segs=64, z0=-1))'
     try:
         try:
             status, report, error = executor.run('/tmp/startup-work', smoke, stopping=stop.is_set)
         finally:
             remove_child(Path('/tmp'), 'startup-work')
-        expected_volume = 60 * 30 * 5 - math.pi * 3 ** 2 * 5
+        hole_area = 64 * 0.5 * 3 ** 2 * math.sin(math.tau / 64)
+        expected_volume = (60 * 30 - hole_area) * 5
         if status != 'succeeded' or any(abs(a-b) > 1e-4 for a,b in zip(report['dimensions'], [60,30,5])) or abs(report['volume'] - expected_volume) > 1e-3:
-            raise RuntimeError('FreeCAD startup geometry/export test failed: ' + str(error))
+            raise RuntimeError('Sculta startup geometry/export test failed: ' + str(error))
         ready.set()
         phase['message'] = 'ready'
         queue.heartbeat(True, 'ready')
-        log.info('FreeCAD geometry and FCStd/STEP/STL exports verified; accepting jobs')
+        log.info('Sculta geometry and STEP/STL/3MF exports verified; accepting jobs')
         artifacts = Path(os.getenv('ARTIFACT_DIR', '/artifacts'))
         queue.enforce_retention()
         while not stop.is_set():

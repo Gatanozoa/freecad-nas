@@ -142,7 +142,7 @@ class MobileTests(unittest.TestCase):
         path = f"/api/jobs/{job['id']}/files/"
         folder = self.store.root/'files'/job['id']
         folder.mkdir()
-        for name in ('model.stl', 'model.step', 'model.FCStd'):
+        for name in ('model.stl', 'model.step', 'model.3mf', 'source.sculta'):
             (folder/name).write_bytes(name.encode())
             response = self.client.get(path+name)
             self.assertEqual(response.status_code, 409)
@@ -150,11 +150,14 @@ class MobileTests(unittest.TestCase):
         for status in ('review', 'confirmed'):
             self.store.update(job['id'], status=status, archived=1)
             with patch.dict(os.environ, {'CAD_URL':'http://unreachable.invalid/mcp'}):
-                for name in ('model.stl', 'model.step', 'model.FCStd'):
+                for name in ('model.stl', 'model.step', 'model.3mf', 'source.sculta'):
                     response = self.client.get(path+name)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.content, name.encode())
             self.assertEqual(self.store.job(job['id'])['status'], status)
+        for name in ('model.FCStd', 'source.py'):
+            (folder/name).write_bytes(b'non-Sculta fixture')
+            self.assertEqual(self.client.get(path+name).status_code, 404)
         with TestClient(create_app(self.store)) as other:
             self.assertEqual(other.get(path+'model.step').status_code, 401)
 
@@ -188,9 +191,19 @@ class MobileTests(unittest.TestCase):
             asyncio.run(worker.process(self.store,j['id']))
         self.assertEqual(gen.await_count,2);self.assertEqual(execute.await_count,1)
         self.assertIn('result',gen.call_args.args[4])
+    def test_incomplete_sculta_archive_is_rejected(self):
+        job = self.job()['id']
+        self.store.update(job, remote='remote-job', report=json.dumps({'engine': 'sculta'}))
+        files = {'model.stl': 'http://sculta.invalid/files/model.stl'}
+        with patch('mobile.worker.cad_call', AsyncMock(return_value={'files': files})):
+            with self.assertRaisesRegex(ValueError, 'Sculta 产物缺失.*source.sculta'):
+                asyncio.run(worker.archive(self.store, job))
+        self.assertFalse(self.store.job(job)['archived'])
+        self.assertFalse((self.store.root/'files'/(job+'.partial')).exists())
+
     def test_recovers_atomic_archive_without_remote_access(self):
         j=self.job();folder=self.store.root/'files'/j['id'];folder.mkdir()
-        for name in ('model.FCStd','model.step','model.stl','report.json','source.py'):(folder/name).write_bytes(b'complete')
+        for name in ('model.3mf','model.step','model.stl','report.json','source.sculta'):(folder/name).write_bytes(b'complete')
         with patch('mobile.worker.cad_call',AsyncMock()) as cad:
             asyncio.run(worker.process(self.store,j['id']));cad.assert_not_awaited()
         self.assertEqual(self.store.job(j['id'])['status'],'review')

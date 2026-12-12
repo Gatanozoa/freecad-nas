@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
     payload=b'Browser fixture'.ljust(80,b'\0')+struct.pack('<I',len(faces))
     for a,b,c in faces:payload+=struct.pack('<12fH',0,0,0,*vertices[a],*vertices[b],*vertices[c],0)
     fixture.write_bytes(payload)
-    model_files={'model.stl':fixture.read_bytes(),'model.step':b'STEP fixture','model.FCStd':b'FCStd fixture'}
+    model_files={'model.stl':fixture.read_bytes(),'model.step':b'STEP fixture','model.3mf':b'3MF fixture','source.sculta':DEMO.encode()}
     def finish(job):
         target=store.root/'files'/job
         target.mkdir(parents=True,exist_ok=True)
@@ -47,14 +47,18 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
     try:
         with sync_playwright() as p:
             browser=p.chromium.launch(channel=os.environ.get('BROWSER_CHANNEL') or None,headless=True,args=['--enable-unsafe-swiftshader'])
-            context=browser.new_context(viewport={'width':390,'height':844},has_touch=True,accept_downloads=True)
+            context=browser.new_context(viewport={'width':390,'height':844},has_touch=True,accept_downloads=True,color_scheme='dark')
             page=context.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.goto(origin);page.locator('[name=password]').fill('admin');page.locator('#login-form button').click()
             expect(page.locator('#main h1')).to_have_text('新建对话');expect(page.locator('#provider')).to_have_value(provider)
             expect(page.locator('nav a[aria-current=page]')).to_have_text('会话')
-            assert page.locator('header').evaluate('el=>getComputedStyle(el).backgroundColor')=='rgb(27, 28, 31)'
+            assert page.locator('.workbench-header').evaluate('el=>getComputedStyle(el).backgroundColor')=='rgb(28, 30, 34)'
             expect(page.locator('#create-add-provider')).to_have_count(0)
-            assert page.locator('html').evaluate("el=>getComputedStyle(el).backgroundColor")=='rgb(16, 17, 19)'
+            assert page.locator('html').evaluate("el=>getComputedStyle(el).backgroundColor")=='rgb(17, 18, 20)'
+            page.emulate_media(color_scheme='light')
+            expect(page.locator('html')).to_have_css('background-color','rgb(242, 242, 247)')
+            expect(page.locator('.workbench-header')).to_have_css('background-color','rgb(255, 255, 255)')
+            page.emulate_media(color_scheme='dark')
             tab_bar=page.locator('nav').bounding_box()
             assert tab_bar['x'] >= 16 and tab_bar['y']+tab_bar['height'] <= 844-8
             for link in page.locator('nav a').all():
@@ -126,7 +130,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             job=first['id'];expect(page.locator('.user-message')).to_contain_text('矩形板')
             expect(page.locator('.user-message img')).to_have_count(1);expect(page.locator('#generate')).to_be_disabled()
             store.update(job,status='working',stage='cad_queued',position=2)
-            expect(page.locator('.thinking')).to_contain_text('等待 FreeCAD 建模',timeout=15000)
+            expect(page.locator('.thinking')).to_contain_text('等待 Sculta 建模',timeout=15000)
             cancel=page.locator('.thinking [data-cancel]')
             expect(cancel).to_be_visible()
             assert cancel.evaluate('el=>getComputedStyle(el).color')=='rgb(255, 150, 147)'
@@ -148,7 +152,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             assert abs(card['width']-summary['width'])<=2, (card,summary)
             page.mouse.click(card['x']+3,summary['y']+summary['height']/2)
             expect(record).to_have_attribute('open','')
-            expect(record.locator('ol')).to_contain_text('进入 FreeCAD 队列')
+            expect(record.locator('ol')).to_contain_text('进入 Sculta 队列')
             expect(record.locator('ol')).to_contain_text('建模与检查')
             expect(record.locator('ol')).to_contain_text('保存模型文件')
             expect(record.locator('time')).to_have_count(5)
@@ -169,6 +173,11 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             dialog=page.locator('#preview-dialog')
             sheet=dialog.bounding_box()
             assert abs(sheet['y']+sheet['height']-(844-8))<2,sheet
+            expect(dialog.locator('.viewer-label')).to_have_count(1)
+            for view_name in ('俯视','立体'):
+                view_button=dialog.get_by_role('button',name=view_name,exact=True)
+                view_button.click()
+                expect(view_button).to_have_attribute('aria-pressed','true')
             expect(dialog.locator('#confirm-model')).to_have_count(0)
             for name,data in model_files.items():
                 button=dialog.locator(f'[data-download="{name}"]')
@@ -223,6 +232,8 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
                 'questions':['孔径保持 6 mm 吗？'],'measurement':{'parameters':plate_parameters,'issues':[]}
             }))
             expect(page.locator('.assistant-message').last).to_contain_text('孔径保持',timeout=15000)
+            expect(page.locator('.measurement-card h3')).to_be_in_viewport(ratio=.99)
+            expect(page.locator('.measurement-parameters dd small').first).to_contain_text('参考')
             turn=page.locator('.chat-turn').last.bounding_box()
             user=page.locator('.user-message').last.bounding_box()
             assistant=page.locator('.assistant-message').last.bounding_box()
@@ -245,6 +256,12 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             expect(form.locator('.axis-current').first).to_have_text('6.2 mm')
             expect(form.locator('.axis-ref').first).to_have_text('参考 6 mm')
             page.wait_for_function('(previous)=>document.querySelector(\'.dimension-editor canvas\').toDataURL()!==previous',arg=before)
+            for width,height in ((320,568),(667,375),(844,390),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                expect(form.locator('footer button')).to_be_in_viewport(ratio=.99)
+                expect(form.locator('canvas')).to_be_in_viewport(ratio=.99)
+                assert form.evaluate('el=>el.scrollWidth<=el.clientWidth && el.querySelector(".dimension-fields").clientHeight>100')
+            expect(hole).to_have_value('6.2')
             assert not writes
             page.screenshot(path=str(screens/'measurement-input-mobile.png'))
             with page.expect_response(lambda r:r.url.endswith('/confirm-dimensions') and r.request.method=='POST') as response:
@@ -313,6 +330,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             expect(page.locator('.thinking')).to_be_visible()
             assert store.job(third['id'])['stage']=='dimensions_confirmed'
             finish(third['id']);expect(page.locator('[data-thumb="'+third['id']+'"] img')).to_be_visible(timeout=30000)
+            expect(page.locator('.model-message').last).to_be_in_viewport(ratio=.99)
             page.set_viewport_size({'width':1440,'height':1000});page.screenshot(path=str(screens/'15-chat-history-desktop.png'),full_page=True)
             expect(page.locator('.chat-sidebar')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
@@ -334,7 +352,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.go_back()
             expect(page.locator('#preview-dialog')).not_to_be_visible()
             expect(page).to_have_url(detail_url)
-            expect(page.locator('#task-panel [data-download]')).to_have_count(3)
+            expect(page.locator('#task-panel [data-download]')).to_have_count(4)
             page.locator('#detail-preview').click()
             page.keyboard.press('Escape')
             expect(page.locator('#preview-dialog')).not_to_be_visible()
@@ -403,7 +421,7 @@ with tempfile.TemporaryDirectory(dir=qa) as directory:
             page.locator('.task-record summary').click()
             expect(page.locator('.task-record li').last).to_contain_text('任务已取消')
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.8.1');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
+            page.goto(origin+'/#settings');page.locator('#settings-connection > summary').click();expect(page.locator('#client-version')).to_contain_text('0.11.0');expect(page.locator('#viewport-report')).not_to_contain_text('将直径改为');page.locator('#add-provider').click();expect(page.locator('#provider-form')).to_be_visible()
             expect(page.locator('body')).not_to_have_class(__import__('re').compile('chat-viewport'))
             # The wrist-rest draft uses the target side height even when the keyboard's
             # existing front height is listed first as a separate reference.

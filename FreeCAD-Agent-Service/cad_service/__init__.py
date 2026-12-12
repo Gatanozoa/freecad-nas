@@ -1,2 +1,2 @@
-"""Independent, queued FreeCAD service for trusted LAN agents."""
-__version__ = '1.3.0'
+"""Independent Sculta modeling service for trusted LAN agents."""
+__version__ = '2.0.0'

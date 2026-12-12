@@ -128,7 +128,7 @@ class MeasurementTests(unittest.TestCase):
         }
         row = self.run_plan(plan)
         self.assertEqual(row['status'], 'needs_confirmation')
-        self.assertIn('Part.makeCylinder(2.0, 32.0)', row['script'])
+        self.assertIn('cyl(2.0, 32.0, segs=64, z0=0)', row['script'])
         url = f"/api/jobs/{row['id']}/confirm-dimensions"
         values = {'基段长': '14 mm', '轴端长': '2 cm', '孔径': 'Ø4 mm'}
         payload = {'values': values, 'revision': row['updated']}
@@ -145,8 +145,8 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(child['plan']['geometry'], plan['geometry'])
         self.assertEqual([p['source'] for p in child['plan']['measurement']['parameters']],
                          ['user', 'estimate', 'drawing'])
-        self.assertIn('Part.makeCylinder(2.0, 34.0)', child['script'])
-        self.assertIn('translate(App.Vector(0.0, 0.0, 14.0))', child['script'])
+        self.assertIn('cyl(2.0, 34.0, segs=64, z0=0)', child['script'])
+        self.assertIn('move(0.0, 0.0, 14.0)', child['script'])
         self.assertTrue(approved(child['plan'], child['script']))
         geometry_changed = copy.deepcopy(child['plan'])
         geometry_changed['geometry']['cut'].clear()

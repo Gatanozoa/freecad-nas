@@ -1,26 +1,21 @@
-# 部署 FreeCAD MCP 服务
+# 部署 Sculta MCP 服务
 
-Gateway 提供管理页面和 MCP 接口，Worker 在关闭网络访问的容器中执行 FreeCAD 脚本。两个服务通过命名卷共享任务状态和模型产物。
+Gateway 提供管理页面和 MCP 接口。Worker 在关闭网络访问的容器内运行 Sculta。两者通过命名卷共享任务状态和模型文件。
 
-## 启动
+## 配置服务
 
-将 [compose.yml](compose.yml) 和 [.env.example](.env.example) 放入同一目录。在该目录运行 `cp .env.example .env`，然后填写三个网络参数。
-
-| 变量 | 用途 |
-| --- | --- |
-| `BIND_ADDRESS` | Docker 主机用于监听请求的局域网 IP |
-| `HTTP_PORT` | 对外提供服务的端口，默认为 `8088` |
-| `PUBLIC_URL` | 浏览器和 Agent 实际访问的服务地址，包含协议和端口，例如 `http://nas.example.com:8088` |
+在仓库的 `deploy/cad` 目录复制 [.env.example](.env.example) 为 `.env`，填写 `BIND_ADDRESS`、`HTTP_PORT` 和 `PUBLIC_URL`。`PUBLIC_URL` 是浏览器和 Agent 访问的完整 HTTP(S) 源地址，端口默认为 8088。
 
 ```sh
-docker compose up -d
+docker compose pull gateway worker
+docker compose up -d --no-build gateway worker
 docker compose ps
 ```
 
-Worker 首次启动时会运行 FreeCAD 自检。两个容器均显示 healthy 后，通过 `PUBLIC_URL` 下的 `/admin` 登录，初始用户名和密码均为 `admin`。修改密码后，在管理页为每个 Agent 创建独立的 Bearer Token。MCP 客户端连接 `/mcp`，健康检查地址为 `/healthz`。
+两项服务健康后，在 `PUBLIC_URL` 下打开 `/admin`，设置管理密码并为各 Agent 创建独立口令。客户端连接 `/mcp`，`/healthz` 返回执行端状态。
 
-也可以单独下载 [compose.standalone.yml](compose.standalone.yml)，在其中填写 `PUBLIC_URL` 后运行 `docker compose -f compose.standalone.yml up -d`。该文件自带环境配置。
+已有部署沿用 Compose 项目名、`.env`、`state` 和 `artifacts` 数据卷。将 `CAD_VERSION` 设为 `2.0.0` 并一起更新 Gateway 和 Worker。使用旧 `compose.slim.yml` 的部署需要换成此版本的 Compose。已有旧版 Python 脚本需重新生成 Sculta-Pipe，已归档的 FCStd 可继续下载。镜像已在本机导入时可使用 [独立 Compose](compose.standalone.yml) 启动。
 
 ## 任务和数据
 
-`state` 卷持久化账号、队列和任务记录，`artifacts` 卷保存导出的模型。Worker 每次执行一个任务，默认超时为 180 秒。服务默认保存最近 10 个成功任务的产物，可在管理页调整。仅向可信 Agent 发放执行模型脚本的权限。
+`state` 卷保留账号、队列和任务记录，`artifacts` 卷保留源脚本和模型文件。Worker 每次执行一个任务，默认超时 180 秒，成功产物默认保留最近 10 个任务。Sculta 启用封闭网格检查，由 Worker 导出 STEP、STL 和 3MF。

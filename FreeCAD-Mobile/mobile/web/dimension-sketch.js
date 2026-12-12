@@ -1,4 +1,4 @@
-import {geometrySketch} from './geometry-sketch.js?v=0.8.1';
+import {geometrySketch} from './geometry-sketch.js?v=0.11.0';
 
 const lengthUnits={
   mm:1, 毫米:1, cm:10, 厘米:10, m:1000, 米:1000,
@@ -307,7 +307,7 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     const reference=readDimension(parameters[index].reference_value||parameters[index].value||'');
     caption.textContent='局部尺寸示意 · '+name;
     if(!current||!reference){
-      context.fillStyle='#dedbd7';
+      context.fillStyle=getComputedStyle(canvas).color;
       context.textAlign='center';
       context.font='16px sans-serif';
       context.fillText(text||'待补充',width/2,height/2,width-24);
@@ -317,7 +317,7 @@ export function dimensionSketch(canvas,caption,parameters,values,job){
     const ratio=target/Math.max(base||1,target*.52);
     const radius=Math.max(2,ratio*Math.min(width,height)*.21);
     context.beginPath();
-    context.strokeStyle='#ffad70';
+    context.strokeStyle=getComputedStyle(canvas).getPropertyValue('--accent').trim();
     context.lineWidth=2;
     if(/孔径|直径|半径|圆角/.test(name)){
       context.arc(width/2,height/2,radius,0,Math.PI*2);

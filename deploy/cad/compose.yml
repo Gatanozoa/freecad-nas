@@ -39,7 +39,10 @@ services:
         max-file: '3'
     env_file:
     - .env
-    image: ghcr.io/gatanozoa/freecad-agent-gateway:${CAD_VERSION:-1.3.0}
+    image: ghcr.io/gatanozoa/sculta-agent-gateway:${CAD_VERSION:-2.0.0}
+    build:
+      context: ../../FreeCAD-Agent-Service
+      target: api
     pull_policy: if_not_present
   worker:
     environment:
@@ -66,7 +69,7 @@ services:
     healthcheck:
       test:
       - CMD
-      - /opt/freecad/usr/bin/python
+      - python
       - -m
       - cad_service.health
       interval: 15s
@@ -78,7 +81,10 @@ services:
       options:
         max-size: 10m
         max-file: '3'
-    image: ghcr.io/gatanozoa/freecad-agent-worker:${CAD_VERSION:-1.3.0}
+    image: ghcr.io/gatanozoa/sculta-agent-worker:${CAD_VERSION:-2.0.0}
+    build:
+      context: ../../FreeCAD-Agent-Service
+      target: worker
     pull_policy: if_not_present
 volumes:
   state: null

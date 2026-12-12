@@ -1,0 +1,4 @@
+# Compatibility for existing Compose commands that include this file.
+services:
+  worker:
+    image: ghcr.io/gatanozoa/sculta-agent-worker:${CAD_VERSION:-2.0.0}

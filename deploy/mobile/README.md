@@ -1,25 +1,25 @@
-# 部署 FreeCAD 移动建模工作台
+# 部署造物移动建模工作台
 
-工作台使用 `ghcr.io/gatanozoa/freecad-mobile:0.8.1`。同一镜像启动两个服务，`app` 提供网页，`orchestrator` 调用模型并将建模任务提交给 FreeCAD MCP。
+工作台使用 `ghcr.io/gatanozoa/sculta-mobile:0.11.0-ios.1`。同一镜像启动两个服务，`app` 提供网页，`orchestrator` 调用模型并将建模任务提交给 Sculta MCP。
 
 1. [启动 CAD 服务](../cad/README.md)，在其管理页为工作台创建独立的 Agent 口令。
 2. 将 [compose.yml](compose.yml) 和 [.env.example](.env.example) 放入同一目录，运行 `cp .env.example .env`。
 3. 在 `.env` 中填写 `PUBLIC_URL`（浏览器访问工作台的完整地址）、`CAD_URL`（容器能访问的 CAD 服务地址，含 `/mcp`）和 `CAD_TOKEN`（上一步创建的口令）。设置 `INITIAL_PASSWORD` 作为 admin 的初始登录密码。
-4. 用下面的命令生成 Fernet 密钥，填入 `MASTER_KEY`。备份时同时保存密钥和 `mobile-data` 数据卷，恢复加密的模型配置需要两者。
+4. 在 Compose 目录运行 `docker compose pull app orchestrator`。用下面的命令生成 Fernet 密钥，填入 `MASTER_KEY`。备份时同时保存密钥和 `mobile-data` 数据卷，恢复加密的模型配置需要两者。
 
 ```sh
-docker run --rm --entrypoint python ghcr.io/gatanozoa/freecad-mobile:0.8.1 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+docker run --rm --entrypoint python ghcr.io/gatanozoa/sculta-mobile:0.11.0-ios.1 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-在 Compose 目录运行 `docker compose up -d`，然后打开 `PUBLIC_URL`（默认端口 `8089`）。以 admin 登录，在设置页填写兼容 Chat Completions 的模型地址、名称和 API Key。
+在 Compose 目录运行 `docker compose up -d --no-build --pull never`，然后打开 `PUBLIC_URL`（默认端口 `8089`）。以 admin 登录，在设置页填写兼容 Chat Completions 的模型地址、名称和 API Key。
 
-## 升级到 0.8.1
+## 从空数据卷启动 0.11.0
 
-已有部署继续使用原项目名、`.env` 和 `mobile-data` 数据卷。将 `MOBILE_VERSION` 改为 `0.8.1`，再拉取镜像并重新创建两个移动端容器。
+用空的 `mobile-data` 数据卷启动这一版。配置 `MOBILE_VERSION=0.11.0-ios.1` 和 Sculta MCP 地址，启动后在设置中添加模型服务。
 
 ```sh
 docker compose pull app orchestrator
-docker compose up -d app orchestrator
+docker compose up -d --no-build app orchestrator
 ```
 
 从后台返回会话时，工作台会立即刷新任务状态。连续修改只保留开头的一处「原需求」前缀，重复的尺寸确认清单会合并。
@@ -49,10 +49,10 @@ ALLOWED_ORIGINS=http://192.0.2.10:8089
 
 可以先在会话中讨论用途、结构和取舍。方案明确后会收到带建议值的尺寸确认卡。
 
-打开「预览与确认尺寸」可用滑块调整参数。尺寸卡的结构方案同时驱动实时草模和完整建模。点击「确认尺寸并建模」后，工作台才向 FreeCAD 提交任务。
+打开「预览与确认尺寸」可用滑块调整参数。尺寸卡的结构方案同时驱动实时草模和完整建模。点击「确认尺寸并建模」后，工作台才向 Sculta 提交任务。
 
 移动端键盘输入栏隐藏滚动条，长消息仍可在输入框内滚动。
 
-模型归档后，可在预览里直接下载 STL、STEP 和 FCStd。系统返回会先关闭模型预览。需要调整时，使用预览底部的「返回会话修改」。
+模型归档后，可在预览里直接下载 STL、STEP、3MF 和 Sculta 源文件。系统返回会先关闭模型预览。需要调整时，使用预览底部的「返回会话修改」。
 
 尺寸确认、模型下载和版本管理见[工作台使用说明](../../FreeCAD-Mobile/README.md)。

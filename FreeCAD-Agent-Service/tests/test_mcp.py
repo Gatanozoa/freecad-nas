@@ -57,7 +57,7 @@ class MCPTests(unittest.TestCase):
                                 if value.isError:
                                     return value
                                 return value.structuredContent or json.loads(value.content[0].text)
-                            arguments = {'script': 'result = None', 'description': 'test', 'request_id': 'one'}
+                            arguments = {'script': 'result = box(1, 2, 3)', 'description': 'test', 'request_id': 'one'}
                             first = await call('submit_model', arguments)
                             self.assertTrue((await call('submit_model', arguments))['deduplicated'])
                             self.assertTrue((await call('submit_model', {**arguments, 'script': 'import os'})).isError)
@@ -73,7 +73,7 @@ class MCPTests(unittest.TestCase):
                             self.app.queue.finish(job_id, 'succeeded', {'files': ['model.stl']})
                             files = await call('get_artifacts', {'job_id': job_id})
                             self.assertTrue(files['files']['model.stl'].endswith('/model.stl'))
-                            cancelled = await call('submit_model', {'script': 'result = None'})
+                            cancelled = await call('submit_model', {'script': 'result = box(1, 2, 3)'})
                             self.assertEqual((await call('cancel_job', {'job_id': cancelled['job_id']}))['status'], 'cancelled')
                             return job_id
             job = asyncio.run(protocol())
@@ -88,7 +88,7 @@ class MCPTests(unittest.TestCase):
                 async with streamable_http_client('http://localhost:8000/mcp', http_client=http) as (read, write, _):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
-                        value = await session.call_tool('submit_model', {'script': 'result = None', 'request_id': 'same'})
+                        value = await session.call_tool('submit_model', {'script': 'result = box(1, 2, 3)', 'request_id': 'same'})
                         self.assertFalse(value.isError)
                         payload = value.structuredContent or json.loads(value.content[0].text)
                         listing = await session.call_tool('list_jobs', {})
@@ -115,7 +115,7 @@ class MCPTests(unittest.TestCase):
         with TestClient(self.app) as client:
             ids = []
             for number in range(11):
-                job = self.app.queue.submit('codex', 'result = None', request_id=str(number))['job_id']
+                job = self.app.queue.submit('codex', 'result = box(1, 2, 3)', request_id=str(number))['job_id']
                 self.app.queue.claim()
                 folder = self.artifacts / job
                 folder.mkdir(parents=True)

@@ -1,8 +1,8 @@
-import {openMeasurementForm} from './measurement-form.js?v=0.8.1';
-import {measurementCard} from './measurement-ui.js?v=0.8.1';
-import {trackChatViewport} from './viewport.js?v=0.8.1';
-import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.8.1';
-import {createPreview} from './preview.js?v=0.8.1';
+import {openMeasurementForm} from './measurement-form.js?v=0.11.0-ios.1';
+import {measurementCard} from './measurement-ui.js?v=0.11.0-ios.1';
+import {compactViewport,trackChatViewport} from './viewport.js?v=0.11.0-ios.1';
+import {connectionCard, icon, taskRecord} from './chat-ui.js?v=0.11.0-ios.1';
+import {createPreview} from './preview.js?v=0.11.0-ios.1';
 // Conversation state is reconstructed from saved project versions, not browser-only messages.
 const thumbnailCache=new Map(); // In-memory only; private model images never enter persistent caches.
 export async function loadThumbnail(job,target,current){
@@ -10,7 +10,7 @@ export async function loadThumbnail(job,target,current){
   try{
     let url=thumbnailCache.get(job.id);
     if(!url){
-      const {mountViewer}=await import('./viewer.js?v=0.8.1');
+      const {mountViewer}=await import('./viewer.js?v=0.11.0-ios.1');
       if(!current())return;
       const staging=document.createElement('div');
       staging.className='thumbnail-stage';
@@ -53,7 +53,12 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   host.innerHTML=`<section class="chat-shell" aria-label="建模对话">
     <div class="chat-heading"><h1>${latest?esc(latest.name):'新建对话'}</h1>${latest?`<a class="text-link chat-new" href="#new">${icon('new-conversation')}新建对话</a>`:recent?'<a class="text-link chat-recent" href="#recent">最近会话</a>':''}</div>
     <div id="messages" class="messages"><div id="chat-turns" class="chat-turns"></div><div id="chat-feedback" hidden></div></div>
-    <div class="composer-dock"><form id="create-form" class="composer">
+    <div class="composer-dock">
+      <div class="composer-shortcuts">
+        <button id="demo" class="quiet">运行固定零件测试</button>
+        <span id="composer-note" class="field-note" role="status"></span>
+      </div>
+      <form id="create-form" class="composer">
       <div id="images" class="images" hidden></div>
       <label class="sr-only" for="prompt">描述结构与尺寸</label>
       <textarea id="prompt" maxlength="12000" rows="2" placeholder="说说你的想法，或添加参考图…">${esc(draft.prompt||'')}</textarea>
@@ -62,7 +67,8 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
         <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         <label class="sr-only" for="provider">本次使用的模型</label><select id="provider">${options(draft.provider||latest?.provider||providers.find(p=>p.is_default)?.id)}</select>
         <button class="primary send-button" id="generate" aria-label="发送建模需求" title="发送">${icon('send')}</button></div>
-    </form><div class="composer-shortcuts"><button id="demo" class="quiet">运行固定零件测试</button><span id="composer-note" class="field-note"></span></div></div>
+    </form>
+    </div>
   </section><aside class="chat-sidebar" aria-label="本次建模" hidden></aside>
   <div id="keyboard-editor" class="keyboard-editor" role="dialog" aria-modal="true" aria-label="编辑建模需求" hidden>
     <div class="keyboard-entry">
@@ -72,11 +78,20 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
     </div>
   </div>`;
   const $=s=>host.querySelector(s), messages=$('#messages'), turns=$('#chat-turns'), feedback=$('#chat-feedback');
+  const demoButton=$('#demo');
   const editor=$('#keyboard-editor'), keyboardInput=$('#keyboard-prompt'), prompt=$('#prompt'), trigger=$('#edit-prompt');
   const shell=host.closest('#shell');
   const editorBackground=[$('.chat-shell'),shell.querySelector('header'),shell.querySelector('nav')];
   let editorScroll;
   function scrollToEnd(){messages.scrollTop=messages.scrollHeight}
+  function showLatestReply(){
+    scrollToEnd();
+    // Start long measurement requests at the instructions, with the rest scrollable below.
+    const card=turns.lastElementChild?.querySelector('.measurement-card');
+    if(!card)return;
+    const top=card.getBoundingClientRect().top-messages.getBoundingClientRect().top;
+    if(top<8)messages.scrollTop+=top-8;
+  }
   function setEditorVisibility(open){
     editor.hidden=!open;
     for(const node of editorBackground)node.inert=open;
@@ -84,7 +99,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   }
   function openEditor(){
     if(prompt.readOnly)return;
-    if(!matchMedia('(max-width:800px)').matches){prompt.focus();return}
+    if(!compactViewport.matches){prompt.focus();return}
     if(!editor.hidden){keyboardInput.focus();return}
     editorScroll={top:messages.scrollTop,atEnd:messages.scrollTop+messages.clientHeight>=messages.scrollHeight-24};
     keyboardInput.value=prompt.value;
@@ -98,7 +113,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
     if(editor.hidden)return;
     setEditorVisibility(false);
     if(!restoreFocus)return;
-    if(matchMedia('(max-width:800px)').matches)trigger.focus({preventScroll:true});
+    if(compactViewport.matches)trigger.focus({preventScroll:true});
     if(editorScroll.atEnd)scrollToEnd();else messages.scrollTop=editorScroll.top;
   }
   const viewport=trackChatViewport(editor,closeEditor);
@@ -156,15 +171,15 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   function controls(){
     const busy=!!latest&&active(latest);
     $('#generate').disabled=!initialized||busy||uploading||sending||!!pending;
-    $('#demo').disabled=!initialized||busy||uploading||sending||!!pending;
+    demoButton.disabled=!initialized||busy||uploading||sending||!!pending;
     $('#attach').disabled=uploading||sending||!!pending;
     prompt.readOnly=sending||!!pending;
     keyboardInput.readOnly=prompt.readOnly;
     trigger.disabled=prompt.readOnly;
     $('#keyboard-send').disabled=$('#generate').disabled;
-    $('#provider').disabled=sending||!!pending;
+    $('#provider').disabled=!providers.length||sending||!!pending;
     $('#images').querySelectorAll('button').forEach(button=>button.disabled=sending||!!pending);
-    $('#composer-note').textContent=uploading?'正在上传…':busy?'任务进行中，可以先填写下一步需求':!providers.length?'请到设置添加模型，或先运行固定测试':'';
+    $('#composer-note').textContent=uploading?'正在上传…':busy?'任务进行中，可以先写下一步需求':!providers.length&&latest?'请先到设置添加模型':'';
   }
   prompt.oninput=()=>{updatePrompt();persist()};
   keyboardInput.oninput=()=>{
@@ -256,19 +271,20 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
     persist();
     retrySubmission();
   }
-  $('#create-form').onsubmit=e=>{e.preventDefault();submit(false)};$('#demo').onclick=()=>submit(true);
+  $('#create-form').onsubmit=e=>{e.preventDefault();submit(false)};demoButton.onclick=()=>submit(true);
   function userText(job){const marker='\n本次补充或修改：\n';return job.parent&&job.prompt.includes(marker)?job.prompt.split(marker).pop():job.prompt}
   function response(job){
     if(active(job))return `<div class="thinking">
       <span class="activity-dot" aria-hidden="true"></span><strong role="status">${esc(job.status==='cancelling'?'正在停止任务':stages[job.stage]||'等待处理')}</strong>
       ${job.status==='cancelling'?'':`<button type="button" class="cancel-task" data-cancel="${job.id}">取消任务</button>`}
     </div>
-      ${job.stage==='cad_unavailable'?`<p class="notice error">${esc(job.cad_health?.message||'FreeCAD 执行端暂未就绪，恢复后会继续。')}</p>`:''}
+      ${job.stage==='cad_unavailable'?`<p class="notice error">${esc(job.cad_health?.message||'Sculta 执行端暂未就绪，恢复后会继续。')}</p>`:''}
       ${job.position?`<p class="field-note">前方 ${Math.max(0,job.position-1)} 个任务</p>`:''}`;
     if(job.archived)return `<button class="model-message" data-preview="${job.id}" aria-label="打开第 ${job.version} 版三维预览">
       <span class="model-thumbnail" data-thumb="${job.id}"><span>加载中</span></span>
       <span class="model-caption"><strong>模型已生成 · 第 ${job.version} 版</strong>
-      <span class="preview-link">${job.report?.dimensions?esc(job.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm · ':''}查看与下载</span></span></button>`;
+      <span class="model-size">${job.report?.dimensions?esc(job.report.dimensions.map(v=>Number(v.toFixed(2))).join(' × '))+' mm':''}</span>
+      <span class="preview-link">查看与下载</span></span></button>`;
     if(job.status==='discussion')return `<p class="discussion-reply">${esc(job.plan?.reply||'')}</p>`;
     if(['needs_input','needs_confirmation'].includes(job.status))return measurementCard(job,esc,job.id===latest?.id);
     return `<p>${job.status==='cancelled'?'任务已取消。':job.status==='interrupted'?'任务已中断，请重新发送需求。':'本次生成未完成，可以修改需求后重试。'}</p>${job.error?`<details><summary>查看错误原因</summary><pre>${esc(job.error)}</pre></details>`:''}`;
@@ -279,6 +295,15 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
       const target=turns.querySelector(`[data-thumb="${job.id}"]`);
       if(target)await loadThumbnail(job,target,()=>alive()&&epoch===thumbEpoch);
     }
+  }
+  function emptyConversation() {
+    return `<div class="chat-empty">
+      <img class="app-mark" src="/static/zaowu.png" alt="" width="84" height="84">
+      <h2>今天想做什么零件？</h2>
+      ${providers.length
+        ? '<p>可以先聊用途，也可以直接发参考图。</p>'
+        : '<p>在设置中添加模型，或先用示例零件试一试。</p><a class="text-link" href="#settings">前往设置</a>'}
+    </div>`;
   }
   async function refresh(){
     if(!alive()||refreshing)return;
@@ -308,7 +333,9 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
             ${active(job)?reply:''}${taskRecord(job,{esc,active},expanded.has(job.id))}${active(job)?'':reply}
             <a class="task-details" href="#detail/${job.id}">任务详情 · 查看版本</a>`;
           return `<article class="chat-turn"><div class="user-message"><p>${esc(userText(job))}</p>${job.images.length?`<div class="message-images">${job.images.map((img,i)=>`<a href="/api/uploads/${img}" target="_blank" rel="noopener"><img src="/api/uploads/${img}" alt="参考图 ${i+1}"></a>`).join('')}</div>`:''}</div><div class="assistant-message">${assistant}</div></article>`;
-        }).join(''):'<div class="chat-empty"><h2>今天想做什么零件？</h2></div>';
+        }).join(''):emptyConversation();
+        const welcome=turns.querySelector('.chat-empty');
+        if(welcome)welcome.append(demoButton);
         const editMeasurements=turns.querySelector('[data-edit-measurements]');
         if(editMeasurements)editMeasurements.onclick=async()=>{
           const job=latest;
@@ -318,6 +345,7 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
               if(!alive()||latest?.id!==job.id)throw Error('请打开最新的尺寸卡片');
               if(pending||sending||uploading)throw Error('请等当前消息或附件发送完成');
               const confirmed=await post('jobs/'+job.id+'/confirm-dimensions',{values,revision:job.updated});
+              if(alive())scrollToEnd();
               if(confirmed.id!==job.id)onSubmitted(confirmed,alive());
               else if(alive())await refresh();
             });
@@ -328,8 +356,8 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
         turns.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>jobAction(b,b.dataset.cancel,'cancel'));
         thumbnails(jobs,++thumbEpoch).catch(()=>{});
         if(firstRender)preview.restore(jobs);
-        if(firstRender&&previous&&!previous.atEnd)messages.scrollTop=previous.scrollTop;
-        else if(nearBottom&&jobs.length)scrollToEnd();
+        if(firstRender&&previous&&previous.jobId===latest?.id&&!previous.atEnd)messages.scrollTop=previous.scrollTop;
+        else if((firstRender||nearBottom)&&jobs.length)showLatestReply();
       }
       const sidebar=host.querySelector('.chat-sidebar');
       const model=latest?.status==='discussion'?jobs.filter(job=>job.archived).at(-1):latest;
@@ -383,7 +411,11 @@ export function chatScreen({latest, recent, providers, isCurrent, remember, onSu
   return ()=>{
     document.removeEventListener('visibilitychange',onVisibilityChange);
     window.removeEventListener('pageshow',onPageShow);
-    if(signature)chatPositions.set(scope,{expanded:new Set([...turns.querySelectorAll('[data-record][open]')].map(node=>node.dataset.record)),scrollTop:messages.scrollTop,atEnd:messages.scrollTop+messages.clientHeight>=messages.scrollHeight-24});
+    if(signature)chatPositions.set(scope,{
+      jobId:latest?.id,
+      expanded:new Set([...turns.querySelectorAll('[data-record][open]')].map(node=>node.dataset.record)),
+      scrollTop:messages.scrollTop,atEnd:messages.scrollTop+messages.clientHeight>=messages.scrollHeight-24
+    });
     host.querySelector('.dimension-editor[open]')?.close();
     closeEditor(false);viewport.dispose();disposed=true;clearTimeout(timer);++thumbEpoch;preview.dispose();
     host.classList.remove('chat-page','chat-home');

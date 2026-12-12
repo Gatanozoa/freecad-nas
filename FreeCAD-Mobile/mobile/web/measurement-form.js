@@ -1,4 +1,4 @@
-import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.8.1';
+import {dimensionSketch,readDimension} from './dimension-sketch.js?v=0.11.0-ios.1';
 
 function sliderFor(text,referenceText){
   const current=readDimension(text);
@@ -21,14 +21,14 @@ function sliderFor(text,referenceText){
 
 export async function openMeasurementForm(host,job,apply){
   const entry=host.querySelector('[data-edit-measurements]');
-  const {mount}=await import('./vendor/iui.js?v=0.8.1');
+  const {mount}=await import('./vendor/iui.js?v=0.11.0');
   if(!entry?.isConnected||host.querySelector('.dimension-editor[open]'))return;
   const parameters=job.plan.measurement_review?.parameters||job.plan.measurement.parameters;
   const dialog=document.createElement('dialog');
   dialog.className='dimension-editor';
   dialog.setAttribute('aria-labelledby','dimension-title');
   dialog.innerHTML=`
-    <header><h2 id="dimension-title">调整尺寸</h2><button type="button">关闭</button></header>
+    <header><button type="button" aria-label="关闭尺寸调整"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><h2 id="dimension-title">调整尺寸</h2></header>
     <figure><canvas role="img" aria-labelledby="draft-caption"></canvas><figcaption id="draft-caption"></figcaption></figure>
     <div class="dimension-fields"></div>
     <footer><span role="status"></span><button type="button" class="primary">确认尺寸并建模</button></footer>
@@ -59,7 +59,8 @@ export async function openMeasurementForm(host,job,apply){
   const fields=dialog.querySelector('.dimension-fields');
   let view,sketch;
   try{
-    view=mount(fields,{source,initialState,scheme:'dark',allowUrl:()=>false});
+    const scheme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+    view=mount(fields,{source,initialState,scheme,allowUrl:()=>false});
     view.flush();
     dialog.showModal();
     sketch=dimensionSketch(dialog.querySelector('canvas'),dialog.querySelector('figcaption'),parameters,values,job);

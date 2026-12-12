@@ -8,6 +8,7 @@ import time
 from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
+from cad_service.artifacts import FILES
 from cad_service.management import AdminError
 
 
@@ -140,7 +141,7 @@ class AdminAPI:
                     result['script'] = conn.execute('SELECT script FROM jobs WHERE id=?',(job_id,)).fetchone()[0]
                 if result['artifacts_available']:
                     result['downloads'] = {name:f'/api/admin/files/{job_id}/{name}' for name in (result.get('result') or {}).get('files',[])
-                        if name in {'source.py','model.FCStd','model.step','model.stl','report.json'}}
+                        if name in FILES}
             elif len(parts)==3 and parts[2]=='cancel' and method=='POST':
                 result = self.queue.cancel(self.management.owner(job_id),job_id)
             elif len(parts)==4 and parts[2:] == ['artifacts','preview'] and method=='GET':

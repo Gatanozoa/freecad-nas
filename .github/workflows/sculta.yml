@@ -1,0 +1,70 @@
+name: Publish Sculta for linux-amd64
+
+on:
+  push:
+    branches: [sculta]
+    paths:
+      - '.github/workflows/sculta.yml'
+      - 'FreeCAD-Agent-Service/**'
+      - 'FreeCAD-Mobile/**'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sculta-fixed-versions
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'Gatanozoa/freecad-nas' && github.ref == 'refs/heads/sculta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check source and release scope
+        run: |
+          python3 scripts/check_release.py
+          grep -Fq '0.11.0-ios.1' FreeCAD-Mobile/mobile/web/index.html
+          grep -Fq '739a894047181249f900253cc953dec98a517fd4' FreeCAD-Agent-Service/Dockerfile
+      - name: Check the three requested GHCR versions before building
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/publish_sculta.py check
+      - name: Build the three local candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          build=(docker build --platform linux/amd64 --provenance=false
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+            --build-arg PYTHON_BASE=docker.io/library/python:3.13-slim-trixie)
+          "${build[@]}" --target api -t sculta-ci:gateway FreeCAD-Agent-Service
+          "${build[@]}" --target worker -t sculta-ci:worker \
+            --label "org.opencontainers.image.description=Sculta CLI 0.4.6 (GPL-3.0-or-later) source https://github.com/Gatanozoa/sculta/tree/739a894047181249f900253cc953dec98a517fd4 and build https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/FreeCAD-Agent-Service/Dockerfile" \
+            FreeCAD-Agent-Service
+          "${build[@]}" --label org.opencontainers.image.version=0.11.0-ios.1 -t sculta-ci:mobile FreeCAD-Mobile
+      - name: Test runtime, geometry, exports, web assets and queue
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=(docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,mode=1777)
+          "${run[@]}" --entrypoint python sculta-ci:gateway -c "from cad_service.api import create_app; from pathlib import Path; assert Path('cad_service/web/index.html').is_file()"
+          "${run[@]}" --entrypoint sculta sculta-ci:worker --version | grep -F 'sculta 0.4.6'
+          "${run[@]}" --entrypoint sh sculta-ci:worker -ec 'test -s /usr/share/licenses/sculta/LICENSE && test -s /usr/share/licenses/sculta/SOURCE.md'
+          "${run[@]}" --tmpfs /artifacts:rw,uid=10001,gid=10001,mode=0700 \
+            -v "$PWD/scripts/worker_smoke.py:/smoke.py:ro" --entrypoint python sculta-ci:worker /smoke.py
+          "${run[@]}" --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 \
+            -v "$PWD/scripts/mobile_smoke.py:/smoke.py:ro" --entrypoint python sculta-ci:mobile /smoke.py
+          "${run[@]}" -v "$PWD/FreeCAD-Agent-Service:/testsuite:ro" -w /testsuite --entrypoint python sculta-ci:gateway -m unittest discover -s tests
+          "${run[@]}" -v "$PWD/FreeCAD-Mobile:/testsuite:ro" -w /testsuite --entrypoint python sculta-ci:mobile -m unittest discover -s tests
+      - name: Publish only missing fixed tags and verify authenticated pulls
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/publish_sculta.py publish

@@ -64,7 +64,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 15s
     healthcheck:
-      test: [CMD, /opt/freecad/usr/bin/python, -m, cad_service.health]
+      test: [CMD, python, -m, cad_service.health]
       interval: 15s
       timeout: 5s
       retries: 4

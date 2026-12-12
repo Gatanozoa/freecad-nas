@@ -1,32 +1,19 @@
 import bootstrap
-import ast
 import unittest
-from mobile.script_contract import prepare_script,TAIL
+
+from mobile.script_contract import prepare_script
+
 
 class ContractTests(unittest.TestCase):
-    def test_missing_result(self):
-        with self.assertRaisesRegex(ValueError,'顶层'):prepare_script('shape = None')
-    def test_function_local_is_not_module_output(self):
-        with self.assertRaises(ValueError):prepare_script('def build():\n    result = None\n    return result\nbuild()')
-    def test_function_call_assigned(self):
-        ast.parse(prepare_script('def build():\n    return None\nresult = build()'))
-    def test_existing_result_and_idempotent(self):
-        prepared=prepare_script('result = shape')
-        self.assertEqual(prepare_script(prepared),prepared)
-    def test_adapter_wraps_shape_only(self):
-        class Shape: pass
-        class Document:
-            def addObject(self,*args):return type('Feature',(),{})()
-            def recompute(self):pass
-        import types
-        from unittest.mock import patch
-        part=types.SimpleNamespace(Shape=Shape)
-        app=types.SimpleNamespace(ActiveDocument=Document())
-        shape=Shape();scope={'result':shape}
-        with patch.dict('sys.modules',{'FreeCAD':app,'Part':part}):exec(TAIL,scope)
-        self.assertIs(scope['result'].Shape,shape)
-        original=object();scope={'result':original}
-        with patch.dict('sys.modules',{'FreeCAD':app,'Part':part}):exec(TAIL,scope)
-        self.assertIs(scope['result'],original)
+    def test_final_solid_is_explicit(self):
+        for source in ('plate = box(1, 2, 3)', '# result = box(1, 2, 3)', 'result == 1'):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, '最终实体'):
+                prepare_script(source)
 
-if __name__=='__main__':unittest.main(verbosity=2)
+    def test_keeps_sculta_pipeline(self):
+        script = 'units("mm")\nresult = box(10, 10, 5)\n  | cut(cyl(2, 7))\n'
+        self.assertEqual(prepare_script(script), script)
+
+    def test_limits_script_size(self):
+        with self.assertRaises(ValueError):
+            prepare_script('result = box(1, 2, 3)\n' + ' ' * 50000)

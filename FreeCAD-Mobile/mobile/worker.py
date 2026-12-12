@@ -11,18 +11,13 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mobile.store import Store
+from mobile.artifacts import ARCHIVE_FILES
 from mobile.provider import generate, ModelOutputError, review_response
 from mobile.script_contract import prepare_script
 from mobile.measurement import review, approved, approval_digest, generation_prompt, matches_card_values
 
-DEMO='''import FreeCAD as App
-import Part
-length, width, thickness, hole_diameter = 60, 30, 5, 6
-doc = App.newDocument("Plate")
-result = doc.addObject("Part::Feature", "Plate")
-result.Shape = Part.makeBox(length,width,thickness).cut(Part.makeCylinder(hole_diameter/2,thickness+2,App.Vector(length/2,width/2,-1)))
-doc.recompute()
-'''
+DEMO = 'units("mm")\nresult = box(60, 30, 5, z0=0) | cut(cyl(3, 7, segs=64, z0=-1))'
+
 
 class Cancelled(Exception): pass
 
@@ -33,10 +28,10 @@ async def cad_health():
         data=response.json()
         return {'ready':response.is_success and data.get('ready') is True,
                 'message':('执行端在线' if response.is_success and data.get('ready') is True else
-                    'FreeCAD 执行端未就绪或心跳已过期。任务保留在队列，请检查或重启 CAD worker；恢复后会继续。'),
+                    'Sculta 执行端未就绪或心跳已过期。任务保留在队列，请检查或重启 CAD worker；恢复后会继续。'),
                 'checked_at':time.time()}
     except Exception:
-        return {'ready':False,'message':'无法连接 FreeCAD 服务，正在重试。请检查 NAS 与 CAD 容器；不要重复提交任务。','checked_at':time.time()}
+        return {'ready':False,'message':'无法连接 Sculta 服务，正在重试。请检查 NAS 与 CAD 容器；不要重复提交任务。','checked_at':time.time()}
 
 async def bounded_call(name,args):
     async with asyncio.timeout(35):
@@ -70,10 +65,16 @@ async def interruptible(store,job_id,awaitable):
 
 async def execute(store,job_id,script,attempt):
     cancelled(store,job_id)
-    store.update(job_id,script=script,stage='submitting',position=None)
-    # Idempotent after worker restarts or a lost submit response.
-    remote=await bounded_call('submit_model',{'script':script,'description':store.job(job_id)['prompt'][:1900],'request_id':job_id+'-'+str(attempt)})
-    remote_id=remote['job_id']; store.update(job_id,remote=remote_id)
+    remote_id = store.job(job_id)['remote']
+    if not remote_id:
+        store.update(job_id,script=script,stage='submitting',position=None)
+        # Idempotent after a lost submit response.
+        remote = await bounded_call('submit_model', {
+            'script': script, 'description': store.job(job_id)['prompt'][:1900],
+            'request_id': job_id+'-'+str(attempt),
+        })
+        remote_id = remote['job_id']
+        store.update(job_id,remote=remote_id)
     try:
         while True:
             cancelled(store,job_id)
@@ -96,7 +97,7 @@ async def execute(store,job_id,script,attempt):
             store.update(job_id,stage=stage,position=row.get('queue_position'))
             if status=='succeeded': return row['result']
             if status in ('failed','cancelled','interrupted'):
-                raise ValueError('FreeCAD 执行未完成：'+str(row.get('error') or status))
+                raise ValueError('Sculta 执行未完成：'+str(row.get('error') or status))
             await asyncio.sleep(2)
     except (Cancelled,asyncio.CancelledError):
         try:
@@ -106,14 +107,20 @@ async def execute(store,job_id,script,attempt):
         raise
 
 async def archive(store,job_id):
-    row=store.job(job_id); files=await cad_call('get_artifacts',{'job_id':row['remote']})
+    row=store.job(job_id)
+    if (row.get('report') or {}).get('engine') != 'sculta':
+        raise ValueError('需要 Sculta 产物，请检查所连接的建模服务')
+    files=(await cad_call('get_artifacts',{'job_id':row['remote']}))['files']
+    missing = [name for name in ARCHIVE_FILES if name not in files]
+    if missing:
+        raise ValueError('Sculta 产物缺失：' + '、'.join(missing))
     temporary=store.root/'files'/(job_id+'.partial'); target=store.root/'files'/job_id
     temporary.mkdir(exist_ok=True)
     try:
         async with httpx.AsyncClient(headers={'Authorization':'Bearer '+os.environ['CAD_TOKEN']},timeout=60,trust_env=False,follow_redirects=False) as client:
-            for name in ('model.FCStd','model.step','model.stl','report.json'):
+            for name in ARCHIVE_FILES:
                 cancelled(store,job_id)
-                url=files['files'][name]
+                url=files[name]
                 if urlsplit(url).netloc!=urlsplit(os.environ['CAD_URL']).netloc or urlsplit(url).scheme!=urlsplit(os.environ['CAD_URL']).scheme:
                     raise ValueError('CAD 返回的下载地址与配置不一致，请核对 CAD 的 PUBLIC_URL')
                 size=0
@@ -125,7 +132,6 @@ async def archive(store,job_id):
                             cancelled(store,job_id); size+=len(chunk)
                             if size>40*1024*1024: raise ValueError('产物超过归档大小限制')
                             out.write(chunk)
-        (temporary/'source.py').write_text(row['script'],encoding='utf-8')
         cancelled(store,job_id)
         if target.exists(): remove_directory(store.root/'files',target.name)
         temporary.rename(target)
@@ -145,7 +151,7 @@ async def process(store,job_id):
         cancelled(store,job_id)
         target=store.root/'files'/job_id
         # Recover a completed atomic rename if the process stopped before the DB update.
-        if all((target/name).is_file() for name in ('model.FCStd','model.step','model.stl','report.json','source.py')):
+        if all((target/name).is_file() for name in ARCHIVE_FILES):
             store.update(job_id,archived=1,status='review',stage='review',error=None)
             return
         if row['remote'] or (row['script'] and row['stage'] in ('submitting','cad_queued','building','archiving')):
@@ -247,8 +253,7 @@ async def process(store,job_id):
             except ValueError as exc:
                 if attempt or row['stage']=='demo' or '产物' in str(exc): raise
                 feedback=store.safe_error(exc)
-                if 'Define result as the final FreeCAD document object' in feedback:
-                    feedback+='\n必须把最后几何体放入文档对象：result = doc.addObject("Part::Feature", "Result"); result.Shape = final_shape; doc.recompute()。若函数返回文档对象，应在模块顶层写 result = build_model()。不要改变零件尺寸。'
+                feedback+='\n请用 Sculta-Pipe 生成最终 result 实体，沿用已确认的参数。'
                 base=plan['script']
                 store.update(job_id,remote=None)
     except Cancelled:

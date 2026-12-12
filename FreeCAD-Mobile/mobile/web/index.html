@@ -1,10 +1,70 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#101113"><title>造物 · 建模工作台</title><link rel="manifest" href="/static/manifest.json"><link rel="stylesheet" href="/static/style.css?v=0.8.1"><link rel="stylesheet" href="/static/theme.css?v=0.8.1"><script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script></head><body>
-<div id="login" class="login"><div class="login-brand" aria-hidden="true">造物.</div><div class="login-panel"><h1><span class="desktop-login-title">造物.</span><span class="phone-login-title">登录</span></h1><form id="login-form"><label>用户名<input name="username" autocomplete="username" value="admin" required></label><label>密码<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">登录工作台</button></form><p class="muted">首次登录：admin / admin，请在设置中修改密码。</p></div></div>
-<div id="shell" hidden><header><a class="brand" href="#conversation">造物<span class="dot">.</span></a><span id="connection" class="pill">连接中</span></header><main id="main"></main><nav aria-label="主导航">
-<a href="#conversation" data-nav="conversation"><svg class="tab-icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H5l-3 2 1.5-5.2A8.5 8.5 0 1 1 21 11.5Z"/></svg><span>会话</span></a>
-<a href="#library" data-nav="library"><svg class="tab-icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 21 7.4v9.2L12 21.5 3 16.6V7.4ZM3.5 7.6l8.5 4.8 8.5-4.8M12 12.4v8.9"/></svg><span>模型库</span></a>
-<a href="#settings" data-nav="settings"><svg class="tab-icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h7m5 0h6M3 17h12m5 0h1M15 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm5 11a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></svg><span>设置</span></a>
-</nav></div>
-<div id="toast" role="status" aria-live="polite" hidden></div><dialog id="dialog"><div id="dialog-content"></div><button id="dialog-close" class="quiet">关闭</button></dialog>
-<dialog id="preview-dialog" aria-labelledby="preview-title"><button class="preview-close" data-close-preview aria-label="关闭三维预览"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button><div class="preview-content"></div></dialog>
-<script type="module" src="/static/app.js?v=0.8.1"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1e22">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <title>造物 · 建模工作台</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/zaowu.png">
+  <link rel="icon" href="/static/zaowu.png">
+  <link rel="stylesheet" href="/static/theme.css?v=0.11.0-ios.1">
+  <link rel="stylesheet" href="/static/style.css?v=0.11.0-ios.1">
+  <link rel="stylesheet" href="/static/sheets.css?v=0.11.0-ios.1">
+  <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <div class="login-panel">
+      <img class="app-mark" alt="" width="92" height="92" src="/static/zaowu.png">
+      <h1>造物<span class="dot">.</span></h1>
+      <form id="login-form">
+        <div class="login-fields">
+          <label>用户名<input name="username" autocomplete="username" autocapitalize="none" value="admin" required></label>
+          <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="输入密码" required></label>
+        </div>
+        <button class="primary">登录工作台</button>
+      </form>
+      <p class="muted">首次登录请使用部署时设置的初始密码</p>
+    </div>
+  </div>
+  <div id="shell" hidden>
+    <header class="workbench-header">
+      <a class="brand" href="#conversation">造物<span class="dot">.</span></a>
+      <span id="connection" role="status">连接中</span>
+    </header>
+    <main id="main"></main>
+    <nav aria-label="主导航">
+      <a href="#conversation" data-nav="conversation">
+        <svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5c0 4.8-4 8.5-9.2 8.5a11 11 0 0 1-4.2-.8L3 21l1.5-4.6A8 8 0 0 1 2.6 11.5C2.6 6.7 6.7 3 12 3s9 3.7 9 8.5Z"/></svg>
+        <span>会话</span>
+      </a>
+      <a href="#library" data-nav="library">
+        <svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2.5 21 7.4v9.2L12 21.5 3 16.6V7.4ZM3.5 7.6l8.5 4.8 8.5-4.8M12 12.4v8.9"/></svg>
+        <span>模型库</span>
+      </a>
+      <a href="#settings" data-nav="settings">
+        <svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h7m5 0h6M3 17h12m5 0h1M15 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm5 11a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></svg>
+        <span>设置</span>
+      </a>
+    </nav>
+  </div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div id="dialog-content"></div>
+    <button id="dialog-close" class="quiet">关闭</button>
+  </dialog>
+  <dialog id="preview-dialog" aria-labelledby="preview-title">
+    <div class="preview-header">
+      <button type="button" class="preview-close" data-close-preview aria-label="关闭三维预览">
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+      <h2 id="preview-title">模型预览</h2>
+    </div>
+    <div class="preview-content"></div>
+  </dialog>
+  <script type="module" src="/static/app.js?v=0.11.0-ios.1"></script>
+</body>
+</html>

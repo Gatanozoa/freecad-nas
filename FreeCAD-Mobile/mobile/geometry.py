@@ -1,9 +1,10 @@
-"""Resolve one dimension-bound solid description into a FreeCAD script."""
+"""Resolve one dimension-bound solid description into Sculta-Pipe."""
 
-import ast
 import math
 import operator
 import re
+
+from mobile.script_contract import prepare_script
 
 
 SIZE_COUNT = {'box': 3, 'cylinder': 2, 'cone': 3, 'sphere': 1, 'hex': 2, 'wedge': 4}
@@ -89,96 +90,71 @@ def resolve_geometry(geometry, parameters, *, use_references=False):
 
 
 def refinement_code(source, details):
-    if not isinstance(source, str) or len(source) > 50000:
+    if not isinstance(source, str) or len(source) > 50_000:
         raise ValueError('建模细节脚本格式无效')
     if not details:
         if source.strip():
             raise ValueError('请先在结构方案中说明草模省略的建模细节')
         return ''
-    try:
-        tree = ast.parse(source)
-    except (SyntaxError, ValueError) as exc:
-        raise ValueError('建模细节脚本存在语法错误') from exc
-    function = tree.body[0] if len(tree.body) == 1 else None
-    if not isinstance(function, ast.FunctionDef) or function.name != 'refine':
-        raise ValueError('请用 refine(shape, parameters) 函数补做建模细节')
-    arguments = function.args
-    if (function.decorator_list or arguments.posonlyargs or arguments.vararg or arguments.kwarg
-            or arguments.kwonlyargs or arguments.defaults
-            or [argument.arg for argument in arguments.args] != ['shape', 'parameters']):
-        raise ValueError('建模细节函数的签名应为 refine(shape, parameters)')
-    if function.returns or getattr(function, 'type_params', []) or any(argument.annotation for argument in arguments.args):
-        raise ValueError('建模细节函数无需类型标注')
-    return source.strip()
+    return prepare_script(source).strip()
 
 
 def compile_geometry(geometry, parameters, refinement=''):
-    """The geometry argument has already been resolved against the card values."""
+    """Compile the same resolved solids shown in the dimension preview."""
     code = refinement_code(refinement, geometry['details'])
-    lines = ['import FreeCAD as App', 'import Part', 'import math', '']
-    if code:
-        lines.extend([code, ''])
+    lines = ['units("mm")']
     serial = 0
-
-    def vector(values):
-        return 'App.Vector(' + ', '.join(repr(value) for value in values) + ')'
-
-    def extrusion(points, direction):
-        wire = ', '.join(vector(point) for point in [*points, points[0]])
-        return f'Part.Face(Part.makePolygon([{wire}])).extrude({vector(direction)})'
 
     def emit(item):
         nonlocal serial
-        name = f'body_{serial}'
+        name = f'_body_{serial}'
         serial += 1
         shape, size = item['shape'], item['size']
         if shape == 'box':
             x, y, z = size
-            expression = f'Part.makeBox({x!r}, {y!r}, {z!r}, {vector((-x/2, -y/2, 0))})'
-        elif shape == 'cylinder':
-            expression = f'Part.makeCylinder({size[0]/2!r}, {size[1]!r})'
+            expression = f'box({x!r}, {y!r}, {z!r}, z0=0)'
+        elif shape in ('cylinder', 'hex'):
+            diameter, height = size
+            radius = diameter / (math.sqrt(3) if shape == 'hex' else 2)
+            segments = 6 if shape == 'hex' else 64
+            expression = f'cyl({radius!r}, {height!r}, segs={segments}, z0=0)'
         elif shape == 'cone':
-            if size[0] == size[1]:
-                expression = f'Part.makeCylinder({size[0]/2!r}, {size[2]!r})'
+            bottom, top, height = size
+            if bottom == top:
+                expression = f'cyl({bottom/2!r}, {height!r}, segs=64, z0=0)'
             else:
-                expression = f'Part.makeCone({size[0]/2!r}, {size[1]/2!r}, {size[2]!r})'
+                expression = f'cone({bottom/2!r}, {top/2!r}, {height!r}, segs=64, z0=0)'
         elif shape == 'sphere':
-            expression = f'Part.makeSphere({size[0]/2!r})'
-        elif shape == 'hex':
-            radius = size[0] / math.sqrt(3)
-            points = [(radius*math.cos(i*math.tau/6), radius*math.sin(i*math.tau/6), 0) for i in range(6)]
-            expression = extrusion(points, (0, 0, size[1]))
+            expression = f'sphere({size[0]/2!r}, segs=64, rings=32)'
         else:
             x, y, front, back = size
-            points = [(-x/2, -y/2, 0), (-x/2, y/2, 0), (-x/2, y/2, front), (-x/2, -y/2, back)]
-            expression = extrusion(points, (x, 0, 0))
-        lines.append(f'{name} = {expression}')
-        if item['axis'] != 'z':
-            angle = 120 if item['axis'] == 'x' else -120
-            lines.append(f'{name}.rotate(App.Vector(0, 0, 0), App.Vector(1, 1, 1), {angle})')
+            points = [(-y / 2, 0), (y / 2, 0), (y / 2, front), (-y / 2, back)]
+            expression = f'extrude2d({points!r}, {-x/2!r}, {x/2!r}) | rot(90, 0, 0) | rot(0, 0, 90)'
+        # Cyclic axis changes preserve the orientation of asymmetric local profiles.
+        if item['axis'] == 'x':
+            expression += ' | rot(90, 0, 0) | rot(0, 0, 90)'
+        elif item['axis'] == 'y':
+            expression += ' | rot(0, 0, -90) | rot(-90, 0, 0)'
         if any(item['at']):
-            lines.append(f'{name}.translate({vector(item["at"])})')
+            expression += ' | move(' + ', '.join(repr(value) for value in item['at']) + ')'
         if 'clip' in item:
-            clip = emit(item['clip'])
-            lines.append(f'{name} = {name}.common({clip})')
+            expression += f' | intersect({emit(item["clip"])})'
+        lines.append(f'{name} = {expression}')
         return name
 
-    additions = list(map(emit, geometry['add']))
-    lines.append(f'shape = {additions[0]}')
-    lines.extend(f'shape = shape.fuse({name})' for name in additions[1:])
-    for item in geometry['cut']:
-        cut = emit(item)
-        lines.append(f'shape = shape.cut({cut})')
+    additions = [emit(item) for item in geometry['add']]
+    cuts = [emit(item) for item in geometry['cut']]
+    operations = [additions[0], *(f'add({name})' for name in additions[1:]), *(f'cut({name})' for name in cuts)]
+    lines.append(('base' if code else 'result') + ' = ' + ' | '.join(operations))
     if code:
-        values = {}
-        for parameter in parameters:
-            value = scalar(parameter['value'])
-            values[parameter['name']] = value if value is not None else parameter['value']
-        lines.extend([f'parameters = {values!r}', 'shape = refine(shape, parameters)'])
-    lines.extend([
-        'doc = App.newDocument("MobileModel")',
-        'result = doc.addObject("Part::Feature", "Result")',
-        'result.Shape = shape',
-        'doc.recompute()',
-    ])
+        values = {p['name']: scalar(p['value']) for p in parameters}
+
+        def dimension(match):
+            name = match[1].strip()
+            value = values.get(name)
+            if value is None:
+                raise ValueError(f'建模细节缺少可用的数值尺寸「{name[:120]}」')
+            return repr(value)
+
+        lines.append(re.sub(r'\{\{([^{}\r\n]+)\}\}', dimension, code))
     return '\n'.join(lines) + '\n'

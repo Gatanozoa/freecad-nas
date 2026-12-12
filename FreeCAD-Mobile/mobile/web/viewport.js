@@ -1,12 +1,13 @@
 // Keep a short geometry-only trace: never collect prompts, credentials or uploads.
 const trace=[];
+export const compactViewport=matchMedia('(max-width:800px), (max-height:500px) and (pointer:coarse)');
 
 export function viewportReport(){
   const v=window.visualViewport;
   const editing=document.querySelector('#keyboard-editor:not([hidden]) textarea');
-  const input=editing||document.querySelector(matchMedia('(max-width:800px)').matches?'#edit-prompt':'#prompt');
+  const input=editing||document.querySelector(compactViewport.matches?'#edit-prompt':'#prompt');
   const r=input?.getBoundingClientRect();
-  return JSON.stringify({client:'0.8.1',origin:location.origin,userAgent:navigator.userAgent,
+  return JSON.stringify({client:'0.11.0-ios.1',origin:location.origin,userAgent:navigator.userAgent,
     standalone:matchMedia('(display-mode:standalone)').matches,innerHeight,innerWidth,
     visual:v?{height:v.height,top:v.offsetTop,scale:v.scale}:null,
     prompt:r?{top:r.top,bottom:r.bottom}:null,events:trace},null,2);
@@ -14,7 +15,7 @@ export function viewportReport(){
 
 export function trackChatViewport(editor,closeEditor){
   const body=document.body, visual=window.visualViewport, keyboard=navigator.virtualKeyboard;
-  const mobile=matchMedia('(max-width:800px)');
+  const mobile=compactViewport;
   let frame=0,restoreTimer=0,baseline=innerHeight,lastWidth=innerWidth,wasReported=false;
 
   function update(){
